@@ -1,0 +1,45 @@
+# {{PROJECT_NAME}} — Workspace Operating Contract
+
+## 1. Critical Rules — Zero Tolerance
+
+### Rule 1: Clean Attribution Hygiene
+- **Zero Forbidden Attribution**: Never reference automated assistants, vendors, or model names in git commit messages, pull requests, issues, code comments, or documentation.
+- **Conventional Commits**: Use clean conventional commit syntax (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`).
+
+### Rule 2: Strict Testing & TDD (Red-Green-Refactor)
+- Write a minimal failing test first for every new feature or bug fix, implement minimal passing code, then refactor cleanly.
+- Maintain >= 80% test coverage on all new code (100% on authentication, authorization, and financial/critical paths).
+
+### Rule 3: File Placement & Secret Hygiene
+- Never dump loose scratch notes or temporary scripts into the project root or `src/`.
+- Structured documentation belongs under `docs/` (`docs/api/`, `docs/features/`, `docs/architecture/`).
+- Zero hardcoded secrets, tokens, or PII; always use environment variables and validate inputs at system boundaries.
+
+---
+
+## 2. Progressive-Disclosure Project Map
+Read **only** the slice relevant to the active subtask:
+- `src/` — Core application source code and domain modules
+- `tests/` — Unit, integration, and contract test suites
+- `docs/architecture/` — System invariants, data schemas, and Architecture Decision Records (ADRs)
+
+---
+
+## 3. Tiered Execution & Escalation Protocol (`tiered-workflow`)
+1. **Parallel Discovery First (Tier 1A — `repo-scout` / `haiku`)**: Offload broad repo discovery to read-only `repo-scout` subagents and `openqodex` AST graph tools (`graph_callers`, `graph_impact`, `graph_tests`). Keep raw command dumps out of primary context via `context-mode`.
+2. **Checkpoint 1 — Pre-Lock Plan Audit (Tier 3 — `opus`, or `--deep`)**: Before editing >2 files, schemas, or auth logic, lock a bounded contract (*Deliverables*, *Constraints*, *Non-Goals*, *Acceptance Criteria*) and run:
+   ```bash
+   ~/.claude/scripts/tier-dispatch.sh advisor --checkpoint plan --cwd "$(pwd)" -- "<plan summary and target files>"
+   ```
+3. **Checkpoint 2 — 2-Strike Circuit Breaker (Tier 2 Builder — `sonnet`)**: If the same build or test error fails **twice**, stop autonomous patching immediately and run:
+   ```bash
+   ~/.claude/scripts/tier-dispatch.sh advisor --checkpoint rabbit-hole --cwd "$(pwd)" -- "<exact error output and attempted fixes>"
+   ```
+4. **Checkpoint 3 — Verification Sensors & Pre-Commit Diff Audit**: Never declare completion until all verification sensors exit `0` and the diff audit passes:
+   - Lint & Typecheck: `{{LINT_COMMAND}}`
+   - Test Suite: `{{TEST_COMMAND}}`
+   - AST & Security Review (Tier 1B): `~/.claude/scripts/tier-dispatch.sh openqodex-review --cwd "$(pwd)"`
+   - Final Advisor Diff Gate:
+     ```bash
+     ~/.claude/scripts/tier-dispatch.sh advisor --checkpoint diff --cwd "$(pwd)" -- "$(git status --short; git diff --stat)"
+     ```

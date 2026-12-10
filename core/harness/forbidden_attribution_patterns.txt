@@ -1,0 +1,13 @@
+# Case-insensitive regex patterns blocked in git commit / PR descriptions
+(?<!\.)\bclaude(?!\.md\b)\b
+\banthropic\b
+claude\.com
+\bchatgpt\b
+\bcopilot\b
+\bopenai\b
+\bantigravity\b
+\bgemini\s+(pro|flash|ultra|nano|[0-9])
+generated\s+(by|with)\b
+ai-generated
+ai-assisted
+co-authored-by:.*\b(ai|bot|claude|gemini|openai|anthropic|copilot|noreply@anthropic\.com)\b

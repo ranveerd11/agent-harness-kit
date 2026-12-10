@@ -1,0 +1,32 @@
+{
+  "global-harness-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -f \"$HOME/.gemini/config/scripts/global-harness-guard.py\" ]; then out=$(python3 \"$HOME/.gemini/config/scripts/global-harness-guard.py\" 2>/dev/null) && [ -n \"$out\" ] && printf '%s\\n' \"$out\" || printf '{\"decision\":\"deny\",\"reason\":\"global-harness-guard execution failed\"}\\n'; else printf '{\"decision\":\"deny\",\"reason\":\"global-harness-guard.py missing; failing closed\"}\\n'; fi",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "openqodex-push-gate": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.gemini/config/scripts/openqodex-push-gate.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

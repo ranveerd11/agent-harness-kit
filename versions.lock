@@ -1,0 +1,4 @@
+# Pinned third-party package versions for deterministic provisioning
+CONTEXT_MODE_VERSION="2.2.11"
+OPENQODEX_VERSION="0.12.0"
+REA_AGENTS_VERSION="6.4.0"

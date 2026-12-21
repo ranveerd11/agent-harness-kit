@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Deterministic Machine Verification & Doctor Script
+# Usage: ./verify-machine.sh --target claude-code|antigravity|codex|opencode|t3code|all [--skip-live]
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TARGET="claude-code"
+SKIP_LIVE=0
+
+# shellcheck source=/dev/null
+source "$REPO_ROOT/versions.lock"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --target)
+            [[ $# -ge 2 ]] || { echo "Error: --target requires a value" >&2; exit 2; }
+            TARGET="$2"
+            shift 2
+            ;;
+        --skip-live)
+            SKIP_LIVE=1
+            shift
+            ;;
+        -h|--help)
+            echo "Usage: $0 --target claude-code|antigravity|codex|opencode|t3code|all [--skip-live]" >&2
+            exit 0
+            ;;
+        *)
+            echo "Error: Unknown flag '$1'" >&2
+            exit 2
+            ;;
+    esac
+done
+
+case "$TARGET" in
+    claude-code|antigravity|codex|opencode|t3code|all) ;;
+    *)
+        echo "Error: Unsupported --target '$TARGET'" >&2
+        exit 2
+        ;;
+esac
+
+if [[ "$TARGET" == "all" ]]; then
+    TARGETS="claude-code antigravity codex opencode t3code"
+else
+    TARGETS="$TARGET"
+fi
+
+echo "=== [1/4] Runtime Health ==="
+python3 -c "import ssl, sys; assert sys.version_info >= (3, 9); print('Python OK:', sys.version.split()[0], ssl.OPENSSL_VERSION)"
+if command -v node >/dev/null 2>&1; then
+    echo "Node OK: $(node -v)"
+else
+    echo "Note: node not found in PATH (optional unless using MCP servers or OpenCode TS plugin)."
+fi
+
+echo "=== [2/4] Running Harness Pytest Suite ==="
+if python3 -c "import pytest, yaml" >/dev/null 2>&1; then
+    python3 -m pytest -v "$REPO_ROOT/core/scripts/tests"
+elif command -v uv >/dev/null 2>&1; then
+    uv run --no-project --with pytest --with pyyaml pytest -v "$REPO_ROOT/core/scripts/tests"
+else
+    echo "Error: pytest and pyyaml are required (install with 'pip install pytest pyyaml' or install 'uv')." >&2
+    exit 1
+fi
+
+verify_single_target() {
+    local t="$1"
+    echo "=== [3/4] Live Fail-Closed Guard Probe ($t) ==="
+    python3 - "$t" <<'PY'
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+t = sys.argv[1]
+home = Path.home().resolve()
+
+if t == "claude-code":
+    cfg = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    cmd = cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git commit --no-verify -m 'x'"}})
+    proc = subprocess.run(["sh", "-c", cmd], input=payload, text=True, capture_output=True, check=True)
+    out = json.loads(proc.stdout.strip())
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny", f"Unexpected output: {out}"
+
+elif t == "antigravity":
+    cfg = json.loads((home / ".gemini" / "config" / "hooks.json").read_text(encoding="utf-8"))
+    cmd = cfg["global-harness-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+    payload = json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "git commit --no-verify -m 'x'"}}})
+    proc = subprocess.run(["sh", "-c", cmd], input=payload, text=True, capture_output=True, check=True)
+    out = json.loads(proc.stdout.strip())
+    assert out["decision"] == "deny", f"Unexpected output: {out}"
+
+elif t == "codex":
+    codex_root = Path(os.environ.get("CODEX_HOME") or (home / ".codex"))
+    guard = codex_root / "scripts" / "global-harness-guard.py"
+    toml_txt = (codex_root / "config.toml").read_text(encoding="utf-8")
+    assert "# BEGIN agent-harness-kit" in toml_txt
+    proc = subprocess.run([sys.executable, str(guard), "--check-cmd", "git commit --no-verify -m 'x'"], text=True, capture_output=True)
+    assert proc.returncode == 1, f"Expected deny exit 1, got {proc.returncode}"
+
+elif t == "opencode":
+    oc_root = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config")) / "opencode"
+    guard = oc_root / "scripts" / "global-harness-guard.py"
+    assert (oc_root / "plugins" / "global-harness-guard.ts").is_file()
+    payload = json.dumps({"protocol": "opencode", "hook": "tool.execute.before", "tool": "bash", "args": {"command": "git commit --no-verify -m 'x'"}})
+    proc = subprocess.run([sys.executable, str(guard)], input=payload, text=True, capture_output=True, check=True)
+    out = json.loads(proc.stdout.strip())
+    assert out["decision"] == "deny", f"Unexpected output: {out}"
+
+elif t == "t3code":
+    t3_root = Path(os.environ.get("T3CODE_HOME") or (home / ".t3code"))
+    guard = t3_root / "scripts" / "global-harness-guard.py"
+    proc = subprocess.run([sys.executable, str(guard), "--check-cmd", "git commit --no-verify -m 'x'"], text=True, capture_output=True)
+    assert proc.returncode == 1, f"Expected deny exit 1, got {proc.returncode}"
+
+print(f"Fail-closed probe PASSED for {t}.")
+PY
+
+    echo "=== [4/4] Model Registry / Bridge Validation ($t) ==="
+    if [[ "$SKIP_LIVE" -eq 1 ]]; then
+        echo "Skipped live validation (--skip-live) for $t."
+        return
+    fi
+    case "$t" in
+        claude-code) "$HOME/.claude/scripts/tier-dispatch.sh" validate-models ;;
+        antigravity) "$HOME/.gemini/config/scripts/tier-dispatch.sh" validate-models ;;
+        codex) "${CODEX_HOME:-$HOME/.codex}/scripts/tier-dispatch.sh" validate-models ;;
+        opencode) "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/scripts/tier-dispatch.sh" validate-models ;;
+        t3code) "${T3CODE_HOME:-$HOME/.t3code}/scripts/t3code-bridge.sh" validate-models ;;
+    esac
+}
+
+for t in $TARGETS; do
+    verify_single_target "$t"
+done
+
+echo "ALL CHECKS PASSED for target(s): $TARGETS"

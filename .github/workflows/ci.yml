@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install test dependencies
+        run: python3 -m pip install --upgrade pip pytest pyyaml
+
+      - name: Shell syntax check (bash -n)
+        run: |
+          bash -n install.sh verify-machine.sh core/templates/setup-project.sh \
+            targets/claude-code/tier-dispatch.sh \
+            targets/antigravity/tier-dispatch.sh \
+            targets/codex/tier-dispatch.sh \
+            targets/opencode/tier-dispatch.sh \
+            targets/t3code/t3code-bridge.sh
+
+      - name: Run ShellCheck (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          shellcheck -S warning install.sh verify-machine.sh core/templates/setup-project.sh \
+            targets/claude-code/tier-dispatch.sh \
+            targets/antigravity/tier-dispatch.sh \
+            targets/codex/tier-dispatch.sh \
+            targets/opencode/tier-dispatch.sh \
+            targets/t3code/t3code-bridge.sh
+
+      - name: Run full pytest suite
+        run: python3 -m pytest -v core/scripts/tests
+
+      - name: Isolated HOME install, verify-machine, and uninstall smoke test
+        run: |
+          TMP_HOME="$(mktemp -d)"
+          trap 'rm -rf "$TMP_HOME"' EXIT
+          HOME="$TMP_HOME" ./install.sh --target all --dry-run
+          HOME="$TMP_HOME" ./install.sh --target all
+          HOME="$TMP_HOME" ./verify-machine.sh --target all --skip-live
+          HOME="$TMP_HOME" ./install.sh --target all --uninstall

@@ -1,0 +1,630 @@
+#!/usr/bin/env bash
+# Idempotent, Cross-Platform Multi-Harness Engineering Installer
+# Usage:
+#   ./install.sh --target claude-code|antigravity|codex|opencode|t3code|both|all|auto [--dry-run] [--uninstall] [--install-mcp] [--install-context-mode]
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TARGET="auto"
+DRY_RUN=0
+UNINSTALL=0
+INSTALL_MCP=0
+INSTALL_CTX=0
+
+# shellcheck source=/dev/null
+source "$REPO_ROOT/versions.lock"
+
+usage() {
+    cat <<'EOF' >&2
+Usage:
+  ./install.sh --target <targets> [--dry-run] [--uninstall] [--install-mcp] [--install-context-mode]
+
+Targets (single value or comma-separated list):
+  claude-code   Claude Code (~/.claude)
+  antigravity   Antigravity CLI (~/.gemini/config)
+  codex         OpenAI Codex CLI (${CODEX_HOME:-~/.codex})
+  opencode      OpenCode (${XDG_CONFIG_HOME:-~/.config}/opencode)
+  t3code        T3 Code control-plane bridge [experimental] (${T3CODE_HOME:-~/.t3code})
+  both          Legacy alias for claude-code,antigravity
+  all           All 5 supported targets
+  auto          Auto-detect installed CLIs or existing config directories (default)
+
+Options:
+  --dry-run               Show planned changes without modifying files or accessing network
+  --uninstall             Remove manifest-managed files and managed config blocks for selected targets
+  --install-mcp           Register pinned openqodex and rea MCP servers (claude-code, codex)
+  --install-context-mode  Run 'context-mode setup --agents claude-code --yes' (claude-code)
+  -h, --help              Show this help message
+EOF
+    exit 2
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --target)
+            [[ $# -ge 2 ]] || usage
+            TARGET="$2"
+            shift 2
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --uninstall)
+            UNINSTALL=1
+            shift
+            ;;
+        --install-mcp)
+            INSTALL_MCP=1
+            shift
+            ;;
+        --install-context-mode)
+            INSTALL_CTX=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            ;;
+        *)
+            echo "Error: Unknown argument '$1'" >&2
+            usage
+            ;;
+    esac
+done
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "Error: python3 (>= 3.9) is required." >&2
+    exit 1
+fi
+
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' || {
+    echo "Error: Python 3.9 or higher is required." >&2
+    exit 1
+}
+
+if [[ -r /proc/version ]] && grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null; then
+    echo "Note: WSL detected. Harness files will be installed under Linux HOME ($HOME), not /mnt/c."
+fi
+
+RESOLVED_TARGETS="$(python3 - "$REPO_ROOT" "$TARGET" "$DRY_RUN" "$UNINSTALL" <<'PY'
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+repo = Path(sys.argv[1]).resolve()
+raw_target = sys.argv[2]
+dry_run = sys.argv[3] == "1"
+uninstall = sys.argv[4] == "1"
+home = Path.home().resolve()
+ts = time.strftime("%Y%m%d-%H%M%S")
+
+VALID_TARGETS = ("claude-code", "antigravity", "codex", "opencode", "t3code")
+MANAGED_BEGIN = "# BEGIN agent-harness-kit"
+MANAGED_END = "# END agent-harness-kit"
+
+
+def log(msg: str) -> None:
+    prefix = "[DRY-RUN] " if dry_run else ""
+    sys.stderr.write(f"{prefix}{msg}\n")
+
+
+def target_root(t: str) -> Path:
+    if t == "claude-code":
+        return (home / ".claude").resolve()
+    if t == "antigravity":
+        return (home / ".gemini" / "config").resolve()
+    if t == "codex":
+        env_dir = os.environ.get("CODEX_HOME", "").strip()
+        return Path(env_dir).expanduser().resolve() if env_dir else (home / ".codex").resolve()
+    if t == "opencode":
+        xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        base = Path(xdg).expanduser().resolve() if xdg else (home / ".config").resolve()
+        return (base / "opencode").resolve()
+    if t == "t3code":
+        env_dir = os.environ.get("T3CODE_HOME", "").strip()
+        return Path(env_dir).expanduser().resolve() if env_dir else (home / ".t3code").resolve()
+    raise ValueError(f"Unknown target: {t}")
+
+
+def detect_auto_targets() -> list[str]:
+    checks = {
+        "claude-code": (("claude",), target_root("claude-code")),
+        "antigravity": (("agy", "antigravity"), target_root("antigravity")),
+        "codex": (("codex",), target_root("codex")),
+        "opencode": (("opencode",), target_root("opencode")),
+        "t3code": (("t3", "t3code"), target_root("t3code")),
+    }
+    found: list[str] = []
+    for name in VALID_TARGETS:
+        bins, cfg_dir = checks[name]
+        if cfg_dir.is_dir() or any(shutil.which(b) is not None for b in bins):
+            found.append(name)
+    return found
+
+
+def resolve_targets(spec: str) -> list[str]:
+    tokens = [tok.strip() for tok in spec.split(",") if tok.strip()]
+    if not tokens:
+        sys.stderr.write("Error: --target cannot be empty.\n")
+        sys.exit(2)
+    resolved: list[str] = []
+    for tok in tokens:
+        if tok == "both":
+            for t in ("claude-code", "antigravity"):
+                if t not in resolved:
+                    resolved.append(t)
+        elif tok == "all":
+            for t in VALID_TARGETS:
+                if t not in resolved:
+                    resolved.append(t)
+        elif tok == "auto":
+            for t in detect_auto_targets():
+                if t not in resolved:
+                    resolved.append(t)
+        elif tok in VALID_TARGETS:
+            if tok not in resolved:
+                resolved.append(tok)
+        else:
+            sys.stderr.write(
+                f"Error: Invalid target '{tok}'. Valid targets: {', '.join(VALID_TARGETS)}, both, all, auto.\n"
+            )
+            sys.exit(2)
+    if not resolved:
+        sys.stderr.write(
+            "No installed harnesses detected by '--target auto'. "
+            "Specify explicit targets (e.g., --target claude-code,codex,opencode).\n"
+        )
+        sys.exit(1)
+    return resolved
+
+
+def ensure_within_root(root: Path, dst: Path) -> None:
+    root_res = root.resolve(strict=False)
+    parent_res = dst.parent.resolve(strict=False)
+    if parent_res != root_res and root_res not in parent_res.parents:
+        raise RuntimeError(f"Refusing to write outside target root {root_res}: {dst}")
+    if os.path.lexists(dst) and dst.is_symlink():
+        try:
+            target_res = dst.resolve(strict=False)
+            if target_res != root_res and root_res not in target_res.parents:
+                raise RuntimeError(f"Refusing to follow symlink escaping target root {root_res}: {dst} -> {target_res}")
+        except OSError:
+            pass
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def atomic_write_bytes(dst: Path, data: bytes, mode: int | None = None) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-harness-", dir=str(dst.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        if mode is not None:
+            os.chmod(tmp_name, mode)
+        os.replace(tmp_name, dst)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+class TargetSession:
+    def __init__(self, target: str) -> None:
+        self.target = target
+        self.root = target_root(target)
+        self.manifest_path = self.root / ".harness-manifest.json"
+        self.files: dict[str, str] = {}
+        self.symlinks: dict[str, str] = {}
+        self.prev_manifest = self._load_manifest()
+
+    def _load_manifest(self) -> dict:
+        if self.manifest_path.is_file():
+            try:
+                data = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except (json.JSONDecodeError, OSError):
+                pass
+        return {"version": 1, "target": self.target, "files": {}, "symlinks": {}}
+
+    def _rel(self, dst: Path) -> str:
+        return dst.relative_to(self.root).as_posix()
+
+    def copy_file(self, src: Path, dst: Path, executable: bool = False) -> None:
+        ensure_within_root(self.root, dst)
+        data = src.read_bytes()
+        digest = sha256_bytes(data)
+        rel = self._rel(dst)
+        self.files[rel] = digest
+
+        desired_mode = 0o755 if executable else 0o644
+        if dst.is_file() and not dst.is_symlink():
+            if sha256_bytes(dst.read_bytes()) == digest:
+                cur_exec = bool(dst.stat().st_mode & 0o111)
+                if cur_exec == executable:
+                    return
+        log(f"[{self.target}] Install file: {dst} <- {src.relative_to(repo)}")
+        if dry_run:
+            return
+        if os.path.lexists(dst) and dst.is_symlink():
+            dst.unlink()
+        atomic_write_bytes(dst, data, mode=desired_mode)
+
+    def sync_dir(self, src: Path, dst: Path) -> None:
+        for item in sorted(src.rglob("*")):
+            if item.is_dir():
+                continue
+            if any(part in {".DS_Store", "__pycache__"} for part in item.parts) or item.suffix == ".pyc":
+                continue
+            rel_sub = item.relative_to(src)
+            is_exec = bool(item.stat().st_mode & 0o111)
+            self.copy_file(item, dst / rel_sub, executable=is_exec)
+
+    def ensure_symlink(self, link_path: Path, link_target: str, fallback_src: Path | None = None) -> None:
+        ensure_within_root(self.root, link_path)
+        rel = self._rel(link_path)
+        if os.path.lexists(link_path) and link_path.is_symlink() and os.readlink(link_path) == link_target:
+            self.symlinks[rel] = link_target
+            return
+        log(f"[{self.target}] Ensure symlink: {link_path} -> {link_target}")
+        self.symlinks[rel] = link_target
+        if dry_run:
+            return
+        link_path.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(link_path):
+            link_path.unlink()
+        try:
+            link_path.symlink_to(link_target)
+        except OSError:
+            if fallback_src and fallback_src.is_file():
+                self.symlinks.pop(rel, None)
+                self.copy_file(fallback_src, link_path)
+            else:
+                raise
+
+    def cleanup_stale(self) -> None:
+        prev_files = self.prev_manifest.get("files") or {}
+        prev_links = self.prev_manifest.get("symlinks") or {}
+        for rel in sorted(set(prev_files) - set(self.files)):
+            stale = self.root / rel
+            if os.path.lexists(stale):
+                log(f"[{self.target}] Remove stale file: {stale}")
+                if not dry_run:
+                    stale.unlink()
+        for rel in sorted(set(prev_links) - set(self.symlinks)):
+            stale = self.root / rel
+            if os.path.lexists(stale) and stale.is_symlink():
+                log(f"[{self.target}] Remove stale symlink: {stale}")
+                if not dry_run:
+                    stale.unlink()
+
+    def save_manifest(self) -> None:
+        manifest = {
+            "version": 1,
+            "target": self.target,
+            "files": dict(sorted(self.files.items())),
+            "symlinks": dict(sorted(self.symlinks.items())),
+        }
+        payload = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+        if self.manifest_path.is_file() and self.manifest_path.read_bytes() == payload:
+            return
+        log(f"[{self.target}] Write manifest: {self.manifest_path}")
+        if dry_run:
+            return
+        atomic_write_bytes(self.manifest_path, payload, mode=0o644)
+
+
+def merge_json_file(dst: Path, transform_fn, label: str) -> None:
+    if dst.is_file():
+        raw_existing = dst.read_text(encoding="utf-8")
+        try:
+            existing = json.loads(raw_existing)
+        except json.JSONDecodeError as exc:
+            sys.stderr.write(f"Error: Refusing to overwrite corrupt JSON config {dst}: {exc}\n")
+            sys.exit(1)
+        if not isinstance(existing, dict):
+            sys.stderr.write(f"Error: Refusing to overwrite non-object JSON config {dst}.\n")
+            sys.exit(1)
+    else:
+        raw_existing = ""
+        existing = {}
+
+    merged = transform_fn(dict(existing))
+    new_text = json.dumps(merged, indent=2) + "\n"
+    if dst.is_file() and raw_existing == new_text:
+        return
+
+    log(f"Merge JSON config ({label}): {dst}")
+    if dry_run:
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.is_file():
+        backup = dst.with_name(f"{dst.name}.{ts}.bak")
+        shutil.copy2(dst, backup)
+        log(f"Backed up existing config to: {backup}")
+    atomic_write_bytes(dst, new_text.encode("utf-8"), mode=0o644)
+
+
+def merge_claude_settings(base_path: Path, dst_path: Path, remove: bool = False) -> None:
+    base_cfg = json.loads(base_path.read_text(encoding="utf-8"))
+
+    def _entry_cmds(entry: object) -> str:
+        if not isinstance(entry, dict):
+            return ""
+        return " ".join(str(h.get("command", "")) for h in (entry.get("hooks") or []) if isinstance(h, dict))
+
+    def _transform(merged: dict) -> dict:
+        existing_hooks = merged.get("hooks") if isinstance(merged.get("hooks"), dict) else {}
+        existing_pre = existing_hooks.get("PreToolUse") if isinstance(existing_hooks.get("PreToolUse"), list) else []
+        filtered_pre = [
+            e for e in existing_pre
+            if "global-harness-guard.py" not in _entry_cmds(e)
+            and "openqodex-push-gate.py" not in _entry_cmds(e)
+        ]
+        if remove:
+            if filtered_pre:
+                existing_hooks["PreToolUse"] = filtered_pre
+            else:
+                existing_hooks.pop("PreToolUse", None)
+            if existing_hooks:
+                merged["hooks"] = existing_hooks
+            else:
+                merged.pop("hooks", None)
+            return merged
+
+        merged.setdefault("model", base_cfg["model"])
+        existing_hooks["PreToolUse"] = list(base_cfg["hooks"]["PreToolUse"]) + filtered_pre
+        merged["hooks"] = existing_hooks
+
+        perms = merged.get("permissions") if isinstance(merged.get("permissions"), dict) else {}
+        deny_list = list(perms.get("deny")) if isinstance(perms.get("deny"), list) else []
+        for rule in base_cfg["permissions"]["deny"]:
+            if rule not in deny_list:
+                deny_list.append(rule)
+        perms["deny"] = deny_list
+        merged["permissions"] = perms
+        return merged
+
+    if remove and not dst_path.is_file():
+        return
+    merge_json_file(dst_path, _transform, "claude-code")
+
+
+def merge_opencode_config(base_path: Path, dst_path: Path, remove: bool = False) -> None:
+    base_cfg = json.loads(base_path.read_text(encoding="utf-8"))
+
+    def _transform(merged: dict) -> dict:
+        if remove:
+            perms = merged.get("permission")
+            if isinstance(perms, dict) and isinstance(perms.get("bash"), dict):
+                for k in base_cfg["permission"]["bash"]:
+                    perms["bash"].pop(k, None)
+                if not perms["bash"]:
+                    perms.pop("bash", None)
+                if not perms:
+                    merged.pop("permission", None)
+            return merged
+
+        merged.setdefault("$schema", base_cfg["$schema"])
+        perms = dict(merged.get("permission")) if isinstance(merged.get("permission"), dict) else {}
+        bash_perms = dict(perms.get("bash")) if isinstance(perms.get("bash"), dict) else {}
+        for k, v in base_cfg["permission"]["bash"].items():
+            bash_perms.setdefault(k, v)
+        perms["bash"] = bash_perms
+        merged["permission"] = perms
+        return merged
+
+    if remove and not dst_path.is_file():
+        return
+    merge_json_file(dst_path, _transform, "opencode")
+
+
+def merge_toml_managed_block(snippet_path: Path, dst_path: Path, remove: bool = False) -> None:
+    if remove and not dst_path.is_file():
+        return
+    existing = dst_path.read_text(encoding="utf-8") if dst_path.is_file() else ""
+    lines = existing.splitlines()
+    out_lines: list[str] = []
+    in_block = False
+    for line in lines:
+        if line.strip() == MANAGED_BEGIN:
+            in_block = True
+            continue
+        if in_block and line.strip() == MANAGED_END:
+            in_block = False
+            continue
+        if not in_block:
+            out_lines.append(line)
+
+    cleaned = "\n".join(out_lines).rstrip()
+    if remove:
+        new_text = (cleaned + "\n") if cleaned else ""
+    else:
+        snippet = snippet_path.read_text(encoding="utf-8").strip()
+        block = f"{MANAGED_BEGIN}\n{snippet}\n{MANAGED_END}"
+        new_text = f"{cleaned}\n\n{block}\n" if cleaned else f"{block}\n"
+
+    if dst_path.is_file() and existing == new_text:
+        return
+
+    log(f"Update managed TOML block: {dst_path}")
+    if dry_run:
+        return
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    if dst_path.is_file():
+        backup = dst_path.with_name(f"{dst_path.name}.{ts}.bak")
+        shutil.copy2(dst_path, backup)
+        log(f"Backed up existing config to: {backup}")
+    atomic_write_bytes(dst_path, new_text.encode("utf-8"), mode=0o644)
+
+
+def install_common_core(sess: TargetSession, models_src: Path, include_skills: bool = True) -> None:
+    root = sess.root
+    sess.copy_file(repo / "core/harness/forbidden_attribution_patterns.txt", root / "harness/forbidden_attribution_patterns.txt")
+    if models_src.is_file():
+        sess.copy_file(models_src, root / "harness/models.env")
+    sess.sync_dir(repo / "core/rules", root / "rules")
+    sess.copy_file(repo / "core/scripts/global-harness-guard.py", root / "scripts/global-harness-guard.py", executable=True)
+    sess.copy_file(repo / "core/scripts/openqodex-push-gate.py", root / "scripts/openqodex-push-gate.py", executable=True)
+    sess.copy_file(repo / "core/scripts/modern-web-bridge.py", root / "scripts/modern-web-bridge.py", executable=True)
+    sess.sync_dir(repo / "core/scripts/tests", root / "scripts/tests")
+    if include_skills:
+        sess.sync_dir(repo / "core/skills", root / "skills")
+    sess.copy_file(repo / "core/templates/AGENTS.md.template", root / "templates/AGENTS.md.template")
+    sess.copy_file(repo / "core/templates/setup-project.sh", root / "templates/setup-project.sh", executable=True)
+
+
+def install_target(t: str) -> None:
+    sess = TargetSession(t)
+    root = sess.root
+
+    if t == "claude-code":
+        sess.copy_file(repo / "targets/claude-code/CLAUDE.md", root / "CLAUDE.md")
+        install_common_core(sess, repo / "core/harness/models.claude.env")
+        sess.sync_dir(repo / "targets/claude-code/agents", root / "agents")
+        sess.copy_file(repo / "targets/claude-code/tier-dispatch.sh", root / "scripts/tier-dispatch.sh", executable=True)
+        sess.copy_file(repo / "targets/claude-code/hallmark-claude-review.py", root / "scripts/hallmark-claude-review.py", executable=True)
+        sess.copy_file(repo / "core/templates/CLAUDE.md.template", root / "templates/CLAUDE.md.template")
+        merge_claude_settings(repo / "targets/claude-code/settings.base.json", root / "settings.json")
+
+    elif t == "antigravity":
+        sess.copy_file(repo / "targets/antigravity/AGENTS.md", root / "AGENTS.md")
+        sess.ensure_symlink(root / "GEMINI.md", "AGENTS.md", fallback_src=repo / "targets/antigravity/AGENTS.md")
+        install_common_core(sess, repo / "core/harness/models.agy.env")
+        sess.sync_dir(repo / "targets/antigravity/agents", root / "agents")
+        sess.copy_file(repo / "targets/antigravity/tier-dispatch.sh", root / "scripts/tier-dispatch.sh", executable=True)
+        sess.copy_file(repo / "targets/antigravity/openqodex-agy-review.py", root / "scripts/openqodex-agy-review.py", executable=True)
+        sess.copy_file(repo / "targets/antigravity/hallmark-agy-review.py", root / "scripts/hallmark-agy-review.py", executable=True)
+        sess.copy_file(repo / "core/templates/GEMINI.md.template", root / "templates/GEMINI.md.template")
+        hooks_dst = root / "hooks.json"
+        if not dry_run and hooks_dst.is_file():
+            new_bytes = (repo / "targets/antigravity/hooks.json").read_bytes()
+            if hooks_dst.read_bytes() != new_bytes:
+                shutil.copy2(hooks_dst, hooks_dst.with_name(f"hooks.json.{ts}.bak"))
+        sess.copy_file(repo / "targets/antigravity/hooks.json", hooks_dst)
+
+    elif t == "codex":
+        sess.copy_file(repo / "targets/codex/AGENTS.md", root / "AGENTS.md")
+        install_common_core(sess, repo / "core/harness/models.codex.env")
+        sess.copy_file(repo / "targets/codex/tier-dispatch.sh", root / "scripts/tier-dispatch.sh", executable=True)
+        merge_toml_managed_block(repo / "targets/codex/config.managed.toml", root / "config.toml")
+
+    elif t == "opencode":
+        sess.copy_file(repo / "targets/opencode/AGENTS.md", root / "AGENTS.md")
+        install_common_core(sess, repo / "core/harness/models.opencode.env")
+        sess.copy_file(repo / "targets/opencode/tier-dispatch.sh", root / "scripts/tier-dispatch.sh", executable=True)
+        sess.copy_file(repo / "targets/opencode/plugins/global-harness-guard.ts", root / "plugins/global-harness-guard.ts")
+        merge_opencode_config(repo / "targets/opencode/opencode.base.json", root / "opencode.json")
+
+    elif t == "t3code":
+        sess.copy_file(repo / "targets/t3code/AGENTS.md", root / "AGENTS.md")
+        sess.copy_file(repo / "targets/t3code/t3code-harness.json", root / "t3code-harness.json")
+        sess.copy_file(repo / "core/harness/forbidden_attribution_patterns.txt", root / "harness/forbidden_attribution_patterns.txt")
+        sess.copy_file(repo / "core/scripts/global-harness-guard.py", root / "scripts/global-harness-guard.py", executable=True)
+        sess.copy_file(repo / "targets/t3code/t3code-bridge.sh", root / "scripts/t3code-bridge.sh", executable=True)
+        sess.copy_file(repo / "core/templates/AGENTS.md.template", root / "templates/AGENTS.md.template")
+        sess.copy_file(repo / "core/templates/setup-project.sh", root / "templates/setup-project.sh", executable=True)
+
+    sess.cleanup_stale()
+    sess.save_manifest()
+
+
+def uninstall_target(t: str) -> None:
+    sess = TargetSession(t)
+    root = sess.root
+    if not sess.manifest_path.is_file():
+        log(f"[{t}] No harness manifest found at {sess.manifest_path}; skipping.")
+        return
+
+    if t == "claude-code":
+        merge_claude_settings(repo / "targets/claude-code/settings.base.json", root / "settings.json", remove=True)
+    elif t == "codex":
+        merge_toml_managed_block(repo / "targets/codex/config.managed.toml", root / "config.toml", remove=True)
+    elif t == "opencode":
+        merge_opencode_config(repo / "targets/opencode/opencode.base.json", root / "opencode.json", remove=True)
+
+    for rel in sorted((sess.prev_manifest.get("files") or {}).keys()):
+        p = root / rel
+        if os.path.lexists(p):
+            log(f"[{t}] Remove file: {p}")
+            if not dry_run:
+                p.unlink()
+    for rel in sorted((sess.prev_manifest.get("symlinks") or {}).keys()):
+        p = root / rel
+        if os.path.lexists(p) and p.is_symlink():
+            log(f"[{t}] Remove symlink: {p}")
+            if not dry_run:
+                p.unlink()
+    log(f"[{t}] Remove manifest: {sess.manifest_path}")
+    if not dry_run and sess.manifest_path.is_file():
+        sess.manifest_path.unlink()
+
+
+targets = resolve_targets(raw_target)
+for t in targets:
+    if uninstall:
+        uninstall_target(t)
+    else:
+        install_target(t)
+
+action = "uninstallation" if uninstall else "installation"
+log(f"Harness {action} completed for targets: {', '.join(targets)}")
+print(" ".join(targets))
+PY
+)"
+
+if [[ "$UNINSTALL" -eq 1 ]]; then
+    exit 0
+fi
+
+for t in $RESOLVED_TARGETS; do
+    if [[ "$INSTALL_CTX" -eq 1 ]]; then
+        if [[ "$t" == "claude-code" ]]; then
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                echo "[DRY-RUN] Would run: context-mode setup --agents claude-code --yes"
+            elif command -v context-mode >/dev/null 2>&1; then
+                context-mode setup --agents claude-code --yes
+                "$REPO_ROOT/install.sh" --target claude-code
+            else
+                echo "Warning: context-mode not found in PATH; install via 'npm i -g context-mode@${CONTEXT_MODE_VERSION}'." >&2
+            fi
+        else
+            echo "Note: --install-context-mode currently applies to claude-code (skipped for $t)."
+        fi
+    fi
+
+    if [[ "$INSTALL_MCP" -eq 1 ]]; then
+        if [[ "$t" == "claude-code" ]]; then
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                echo "[DRY-RUN] Would register Claude Code MCP servers: openqodex@${OPENQODEX_VERSION}, rea-agents@${REA_AGENTS_VERSION}"
+            elif command -v claude >/dev/null 2>&1; then
+                claude mcp add --scope user openqodex -- npx -y "openqodex@${OPENQODEX_VERSION}" mcp || true
+                claude mcp add --scope user rea -- npx -y "rea-agents@${REA_AGENTS_VERSION}" mcp || true
+            else
+                echo "Warning: claude binary not found in PATH; skipping MCP registration." >&2
+            fi
+        elif [[ "$t" == "codex" ]]; then
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                echo "[DRY-RUN] Would register Codex MCP servers: openqodex@${OPENQODEX_VERSION}, rea-agents@${REA_AGENTS_VERSION}"
+            elif command -v codex >/dev/null 2>&1; then
+                codex mcp add openqodex -- npx -y "openqodex@${OPENQODEX_VERSION}" mcp || true
+                codex mcp add rea -- npx -y "rea-agents@${REA_AGENTS_VERSION}" mcp || true
+            else
+                echo "Warning: codex binary not found in PATH; skipping MCP registration." >&2
+            fi
+        else
+            echo "Note: --install-mcp auto-registration supports claude-code and codex; configure MCP manually in $t."
+        fi
+    fi
+done

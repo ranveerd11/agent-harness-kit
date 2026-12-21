@@ -1,0 +1,4 @@
+# Managed defaults for Codex CLI safety and sandboxing.
+# User settings outside the BEGIN/END markers are preserved untouched.
+sandbox_mode = "workspace-write"
+approval_policy = "on-request"

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "experimental": true,
+  "role": "control-plane-bridge",
+  "readOnlyTowardProviders": true,
+  "supportedProviders": [
+    "claude-code",
+    "codex",
+    "opencode"
+  ],
+  "conventions": {
+    "instructionFile": "AGENTS.md",
+    "commitFormat": "conventional-commits",
+    "worktreeIsolation": true
+  }
+}

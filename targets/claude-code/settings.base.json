@@ -1,0 +1,37 @@
+{
+  "model": "sonnet",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -f \"$HOME/.claude/scripts/global-harness-guard.py\" ]; then out=$(python3 \"$HOME/.claude/scripts/global-harness-guard.py\" 2>/dev/null) && [ -n \"$out\" ] && printf '%s\\n' \"$out\" || { echo 'global-harness-guard execution failed; failing closed' >&2; exit 2; }; else echo 'global-harness-guard.py missing; failing closed' >&2; exit 2; fi",
+            "timeout": 10,
+            "statusMessage": "Running global harness safety gate..."
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.claude/scripts/openqodex-push-gate.py\"",
+            "timeout": 15,
+            "statusMessage": "Checking OpenQodex pre-push receipt..."
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Bash(git push --force*)",
+      "Bash(git push -f *)",
+      "Bash(git reset --hard*)",
+      "Bash(git commit --no-verify*)"
+    ]
+  }
+}

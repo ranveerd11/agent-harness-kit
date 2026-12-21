@@ -1,0 +1,19 @@
+# OS & Editor
+.DS_Store
+*.bak
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Python & test artifacts
+.venv/
+.pytest_cache/
+.coverage
+__pycache__/
+*.py[cod]
+
+# Local workspace / packaging caches
+packages/
+.openqodex/

@@ -85,8 +85,8 @@ For every security review, systematically check:
 ### BLOCK IMMEDIATELY - Hardcoded Secrets
 ```python
 # BAD - BLOCK
-api_key = "sk-1234567890abcdef"
-db_password = "mysecretpassword"
+api_key = "EXAMPLE_HARDCODED_KEY"
+db_password = "example-hardcoded-password"
 
 # GOOD
 api_key = os.environ.get("API_KEY")

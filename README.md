@@ -72,11 +72,25 @@ git pull --ff-only
 
 Re-running `install.sh` is **zero-churn and idempotent**: unchanged files are not rewritten, stale files from previous versions are automatically removed via `.harness-manifest.json`, and existing JSON/TOML configs are backed up before any atomic write.
 
+## Third-Party Tools, Skills & Credits
+
+`agent-harness-kit` works standalone (the core guard, installer, rules, and tests have zero third-party runtime dependencies), and optionally integrates with independent open-source tools and skills:
+
+| Project | Role in Harness | How It Is Used |
+|---|---|---|
+| **[OpenQodex](https://openqodex.com)** (`openqodex`, Apache-2.0) | Local 22-scanner code review, AST code graph MCP, and pre-push receipt gate | Bundled skill (`core/skills/openqodex/`), push-gate script, and optional `--install-mcp` registration |
+| **[context-mode](https://github.com/mksglu/context-mode)** by mksglu | Sandboxed tool execution & SQLite FTS5 context compression | Optional `--install-context-mode` setup |
+| **[Reverse Engineer Anything (REA)](https://github.com/morluto/rea)** by morluto (`rea-agents`) | Binary, mobile, Electron/JS, and runtime reverse-engineering MCP | Bundled skill (`core/skills/reverse-engineer-anything/`) and optional `--install-mcp` registration |
+| **User-installed `~/.agents/skills/`** (e.g., `modern-web-guidance`, `hallmark`, `unslop`) | Optional domain skills installed separately by the user | Not vendored; auto-symlinked if present, with optional local review bridges |
+
+See [NOTICE.md](NOTICE.md) for full third-party attribution, upstream links, and license notices.
+
 ## Documentation
 
 - [Architecture & 4-Tier Model](docs/architecture.md)
 - [Harness Configuration & Protocol Matrix](docs/harnesses.md)
 - [Threat Model & Security Guarantees](docs/threat-model.md)
+- [Third-Party Notices & Credits](NOTICE.md)
 - [Contributing Guide](CONTRIBUTING.md)
 - [Security Policy](SECURITY.md)
 

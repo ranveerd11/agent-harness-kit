@@ -83,7 +83,7 @@ class TestKitIntegrity:
         ]
         root_files = [
             REPO_ROOT / f
-            for f in ("README.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md", "LICENSE", "install.sh", "verify-machine.sh", "versions.lock", "pyproject.toml", "Makefile")
+            for f in ("README.md", "NOTICE.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md", "LICENSE", "install.sh", "verify-machine.sh", "versions.lock", "pyproject.toml", "Makefile")
             if (REPO_ROOT / f).is_file()
         ]
         candidates = list(root_files)

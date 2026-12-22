@@ -33,7 +33,7 @@ Targets (single value or comma-separated list):
 Options:
   --dry-run               Show planned changes without modifying files or accessing network
   --uninstall             Remove manifest-managed files and managed config blocks for selected targets
-  --install-mcp           Register pinned openqodex and rea MCP servers (claude-code, codex)
+  --install-mcp           Register pinned openqodex and rea MCP servers (claude-code, antigravity, codex, opencode)
   --install-context-mode  Run 'context-mode setup --agents claude-code --yes' (claude-code)
   -h, --help              Show this help message
 EOF
@@ -87,7 +87,7 @@ if [[ -r /proc/version ]] && grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null
     echo "Note: WSL detected. Harness files will be installed under Linux HOME ($HOME), not /mnt/c."
 fi
 
-RESOLVED_TARGETS="$(python3 - "$REPO_ROOT" "$TARGET" "$DRY_RUN" "$UNINSTALL" <<'PY'
+RESOLVED_TARGETS="$(python3 - "$REPO_ROOT" "$TARGET" "$DRY_RUN" "$UNINSTALL" "$INSTALL_MCP" "$OPENQODEX_VERSION" "$REA_AGENTS_VERSION" <<'PY'
 from __future__ import annotations
 
 import hashlib
@@ -103,6 +103,9 @@ repo = Path(sys.argv[1]).resolve()
 raw_target = sys.argv[2]
 dry_run = sys.argv[3] == "1"
 uninstall = sys.argv[4] == "1"
+install_mcp = sys.argv[5] == "1"
+openqodex_ver = sys.argv[6]
+rea_agents_ver = sys.argv[7]
 home = Path.home().resolve()
 ts = time.strftime("%Y%m%d-%H%M%S")
 
@@ -293,6 +296,34 @@ class TargetSession:
             else:
                 raise
 
+    def symlink_shared_agent_skills(self, target_skills_dir: Path) -> None:
+        agents_skills = home / ".agents" / "skills"
+        if not agents_skills.is_dir():
+            return
+        for entry in sorted(agents_skills.iterdir()):
+            if not entry.is_dir() or not (entry / "SKILL.md").is_file():
+                continue
+            link_path = target_skills_dir / entry.name
+            rel = self._rel(link_path)
+            # Never overwrite a core skill or real directory owned by the user
+            has_core_skill = any(f == rel or f.startswith(rel + "/") for f in self.files)
+            if has_core_skill or (link_path.exists() and not link_path.is_symlink()):
+                continue
+            if os.path.lexists(link_path) and link_path.is_symlink() and os.readlink(link_path) == str(entry):
+                self.symlinks[rel] = str(entry)
+                continue
+            log(f"[{self.target}] Symlink shared skill: {link_path} -> {entry}")
+            self.symlinks[rel] = str(entry)
+            if dry_run:
+                continue
+            target_skills_dir.mkdir(parents=True, exist_ok=True)
+            if os.path.lexists(link_path):
+                link_path.unlink()
+            try:
+                link_path.symlink_to(entry)
+            except OSError:
+                self.symlinks.pop(rel, None)
+
     def cleanup_stale(self) -> None:
         prev_files = self.prev_manifest.get("files") or {}
         prev_links = self.prev_manifest.get("symlinks") or {}
@@ -423,11 +454,28 @@ def merge_opencode_config(base_path: Path, dst_path: Path, remove: bool = False)
             bash_perms.setdefault(k, v)
         perms["bash"] = bash_perms
         merged["permission"] = perms
+
+        if install_mcp:
+            mcp_cfg = dict(merged.get("mcp")) if isinstance(merged.get("mcp"), dict) else {}
+            mcp_cfg.setdefault("openqodex", {"type": "local", "command": ["npx", "-y", f"openqodex@{openqodex_ver}", "mcp"]})
+            mcp_cfg.setdefault("rea", {"type": "local", "command": ["npx", "-y", f"rea-agents@{rea_agents_ver}", "mcp"]})
+            merged["mcp"] = mcp_cfg
         return merged
 
     if remove and not dst_path.is_file():
         return
     merge_json_file(dst_path, _transform, "opencode")
+
+
+def merge_antigravity_mcp_config(dst_path: Path) -> None:
+    def _transform(merged: dict) -> dict:
+        servers = dict(merged.get("mcpServers")) if isinstance(merged.get("mcpServers"), dict) else {}
+        servers.setdefault("openqodex", {"command": "npx", "args": ["-y", f"openqodex@{openqodex_ver}", "mcp"]})
+        servers.setdefault("rea", {"command": "npx", "args": ["-y", f"rea-agents@{rea_agents_ver}", "mcp"]})
+        merged["mcpServers"] = servers
+        return merged
+
+    merge_json_file(dst_path, _transform, "antigravity-mcp")
 
 
 def merge_toml_managed_block(snippet_path: Path, dst_path: Path, remove: bool = False) -> None:
@@ -481,6 +529,7 @@ def install_common_core(sess: TargetSession, models_src: Path, include_skills: b
     sess.sync_dir(repo / "core/scripts/tests", root / "scripts/tests")
     if include_skills:
         sess.sync_dir(repo / "core/skills", root / "skills")
+        sess.symlink_shared_agent_skills(root / "skills")
     sess.copy_file(repo / "core/templates/AGENTS.md.template", root / "templates/AGENTS.md.template")
     sess.copy_file(repo / "core/templates/setup-project.sh", root / "templates/setup-project.sh", executable=True)
 
@@ -513,6 +562,8 @@ def install_target(t: str) -> None:
             if hooks_dst.read_bytes() != new_bytes:
                 shutil.copy2(hooks_dst, hooks_dst.with_name(f"hooks.json.{ts}.bak"))
         sess.copy_file(repo / "targets/antigravity/hooks.json", hooks_dst)
+        if install_mcp:
+            merge_antigravity_mcp_config(root / "mcp_config.json")
 
     elif t == "codex":
         sess.copy_file(repo / "targets/codex/AGENTS.md", root / "AGENTS.md")
@@ -623,8 +674,10 @@ for t in $RESOLVED_TARGETS; do
             else
                 echo "Warning: codex binary not found in PATH; skipping MCP registration." >&2
             fi
+        elif [[ "$t" == "antigravity" || "$t" == "opencode" ]]; then
+            echo "MCP servers openqodex@${OPENQODEX_VERSION} and rea-agents@${REA_AGENTS_VERSION} configured in $t JSON config."
         else
-            echo "Note: --install-mcp auto-registration supports claude-code and codex; configure MCP manually in $t."
+            echo "Note: --install-mcp applies to claude-code, antigravity, codex, and opencode (skipped for $t)."
         fi
     fi
 done

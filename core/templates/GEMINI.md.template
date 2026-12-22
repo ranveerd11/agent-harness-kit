@@ -26,7 +26,7 @@ Read **only** the slice relevant to the active subtask:
 ---
 
 ## 3. Tiered Execution & Escalation Protocol (`tiered-workflow`)
-1. **Parallel Discovery First (Tier 1A - `gemini-4-hydrogen-high`)**: Offload broad repo discovery to read-only `repo-scout` / `research` subagents and `openqodex` AST graph tools (`graph_callers`, `graph_impact`, `graph_tests`). Keep raw command dumps out of primary context via `context-mode`.
+1. **Parallel Discovery First (Tier 1A - `gemini-helium-high`)**: Offload broad repo discovery to read-only `repo-scout` / `research` subagents and `openqodex` AST graph tools (`graph_callers`, `graph_impact`, `graph_tests`). Keep raw command dumps out of primary context via `context-mode`.
 2. **Checkpoint 1 - Pre-Lock Plan Audit (Tier 3 - `claude-sonnet-5-5-medium`, or `--deep` for `gemini-4-neon-xhigh`)**: Before editing >2 files, schemas, or auth logic, lock a bounded contract (*Deliverables*, *Constraints*, *Non-Goals*, *Acceptance Criteria*) and run:
    ```bash
    ~/.gemini/config/scripts/tier-dispatch.sh advisor --checkpoint plan --cwd "$(pwd)" -- "<plan summary and target files>"

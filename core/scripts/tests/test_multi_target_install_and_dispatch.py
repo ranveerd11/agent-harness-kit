@@ -211,6 +211,51 @@ class TestMultiTargetInstaller:
         assert (fake_home / ".codex" / ".harness-manifest.json").is_file()
         assert not (fake_home / ".t3code").exists()
 
+    def test_shared_agent_skills_symlinks_and_mcp_json_merge(self, tmp_path):
+        if REPO_ROOT is None:
+            return
+        fake_home = tmp_path / "home"
+        shared_skill = fake_home / ".agents" / "skills" / "custom-shared-skill"
+        shared_skill.mkdir(parents=True)
+        (shared_skill / "SKILL.md").write_text("---\nname: custom-shared-skill\ndescription: test\n---\n", encoding="utf-8")
+
+        env = {**os.environ, "HOME": str(fake_home)}
+        env.pop("XDG_CONFIG_HOME", None)
+
+        proc = subprocess.run(
+            ["bash", str(REPO_ROOT / "install.sh"), "--target", "antigravity,opencode", "--install-mcp"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        assert proc.returncode == 0, proc.stderr
+
+        # Shared ~/.agents/skills symlinked into both targets and tracked in manifest
+        agy_link = fake_home / ".gemini" / "config" / "skills" / "custom-shared-skill"
+        oc_link = fake_home / ".config" / "opencode" / "skills" / "custom-shared-skill"
+        assert agy_link.is_symlink() and agy_link.resolve() == shared_skill.resolve()
+        assert oc_link.is_symlink() and oc_link.resolve() == shared_skill.resolve()
+
+        # MCP servers merged into Antigravity mcp_config.json and OpenCode opencode.json
+        agy_mcp = json.loads((fake_home / ".gemini" / "config" / "mcp_config.json").read_text(encoding="utf-8"))
+        assert "openqodex" in agy_mcp["mcpServers"] and "rea" in agy_mcp["mcpServers"]
+        oc_cfg = json.loads((fake_home / ".config" / "opencode" / "opencode.json").read_text(encoding="utf-8"))
+        assert "openqodex" in oc_cfg["mcp"] and "rea" in oc_cfg["mcp"]
+
+        # Uninstall removes the manifest-tracked shared skill symlink without deleting ~/.agents/skills source
+        p_un = subprocess.run(
+            ["bash", str(REPO_ROOT / "install.sh"), "--target", "antigravity,opencode", "--uninstall"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        assert p_un.returncode == 0, p_un.stderr
+        assert not agy_link.exists()
+        assert not oc_link.exists()
+        assert (shared_skill / "SKILL.md").is_file()
+
 
 class TestNewTargetDispatchers:
     def test_codex_and_opencode_dispatchers_and_t3code_bridge(self, tmp_path):

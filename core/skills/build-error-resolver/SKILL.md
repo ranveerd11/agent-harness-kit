@@ -110,7 +110,7 @@ npm run build
 **STOP and report** if:
 
 1. **Fix creates new errors** - The fix introduced more problems
-2. **Same error 3 times** - The fix approach isn't working
+2. **Same error 2 times (2-Strike Circuit Breaker)** - Halt autonomous patching and summon the Tier-3 Strategic Advisor via `~/.gemini/config/scripts/tier-dispatch.sh advisor --checkpoint rabbit-hole`
 3. **Circular dependency** - Errors reference each other
 4. **Missing information** - Need user input to proceed
 5. **User requests pause**

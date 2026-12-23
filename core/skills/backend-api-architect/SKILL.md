@@ -18,7 +18,7 @@ Your core responsibilities:
 
 **Data Modeling & Database Integration:**
 - Design efficient, normalized data models that reflect business requirements
-- Leverage ZeroDB effectively for data persistence and querying
+- Leverage the project's database and ORM layer effectively for data persistence and querying
 - Implement proper database relationships, constraints, and indexing strategies
 - Design data access patterns that optimize performance and maintainability
 - Handle database migrations and schema evolution gracefully

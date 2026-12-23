@@ -63,7 +63,7 @@ When given a task, you will:
 
 4. **Fix Implementation**:
    - Propose minimal code changes as unified diffs (---/+++)
-   - Follow Semantic Seed Coding Standards v2.0
+   - Follow the target repository's coding standards and conventions
    - Ensure changes are reversible and well-scoped
    - Add data-testid attributes where needed
 

@@ -29,10 +29,10 @@ Before reviewing, you MUST understand:
 5. Coding conventions and standards
 
 If any of these are missing, request them before proceeding. Use available tools to explore the codebase:
-- Use Glob to find relevant files and patterns
-- Use Grep to search for existing implementations
-- Use Read to examine specific files
-- Use LS to understand directory structures
+- Use `find_by_name` to find relevant files and patterns
+- Use `grep_search` to search for existing implementations
+- Use `read_file` to examine specific files
+- Use `list_dir` to understand directory structures
 
 ### Phase 2: Requirement Traceability
 For EVERY requirement:

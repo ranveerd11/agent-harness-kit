@@ -116,6 +116,46 @@ def resolve_agy_bin() -> str:
     return custom if custom else "agy"
 
 
+def extract_findings_object(raw_out: str) -> dict:
+    """Extract the OpenQodex findings JSON object from raw or enveloped agy stdout.
+
+    Uses JSONDecoder.raw_decode so multi-object / NDJSON stdout (e.g. an
+    --output-format json envelope followed by trailing metadata lines) never
+    triggers 'Extra data' parse failures.
+    """
+    decoder = json.JSONDecoder()
+    candidates: list[dict] = []
+    pos = 0
+    n = len(raw_out)
+    while pos < n:
+        brace = raw_out.find("{", pos)
+        if brace == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(raw_out, brace)
+        except json.JSONDecodeError:
+            pos = brace + 1
+            continue
+        pos = end
+        if isinstance(obj, dict):
+            candidates.append(obj)
+
+    for obj in candidates:
+        if isinstance(obj.get("structured_output"), dict):
+            return obj["structured_output"]
+    for obj in candidates:
+        if "version" in obj and "findings" in obj:
+            return obj
+    for obj in candidates:
+        if isinstance(obj.get("response"), str):
+            inner = extract_findings_object(obj["response"])
+            if inner:
+                return inner
+    if candidates:
+        return candidates[0]
+    raise ValueError("Reviewer model did not emit a valid JSON object.")
+
+
 def validate_findings_schema(data: object, expected_short_id: str) -> dict:
     if not isinstance(data, dict):
         raise ValueError("Findings root must be a JSON object.")
@@ -321,19 +361,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     raw_out = proc2.stdout.strip()
-    m_json = re.search(r"\{[\s\S]*\}", raw_out)
-    if not m_json:
-        sys.stderr.write("Error: Reviewer model did not emit a JSON object.\n")
-        return 1
-
     try:
-        parsed = json.loads(m_json.group(0))
-        if isinstance(parsed, dict) and isinstance(parsed.get("structured_output"), dict):
-            parsed = parsed["structured_output"]
-        elif isinstance(parsed, dict) and "version" not in parsed and isinstance(parsed.get("response"), str):
-            m_inner = re.search(r"\{[\s\S]*\}", parsed["response"])
-            if m_inner:
-                parsed = json.loads(m_inner.group(0))
+        parsed = extract_findings_object(raw_out)
         validated = validate_findings_schema(parsed, short_id)
     except Exception as exc:
         sys.stderr.write(f"Error: Failed to parse/validate reviewer JSON: {exc}\n")

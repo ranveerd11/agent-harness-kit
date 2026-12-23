@@ -269,7 +269,11 @@ class TestMultiProtocolHarnessGuard:
             "env -S '-u HFY_TIER_ROLE git status'",
             "env --unset=HFY_TIER_ROLE git status",
             "env -uHFY_TIER_ROLE git status",
+            "env -vuHFY_TIER_ROLE git status",
+            "env -iuHFY_TIER_ROLE git status",
+            "env - git status",
             "env -C ~/.aws cat config",
+            "env -vC~/.gemini/config rm hooks.json",
             "env --chdir=~/.gemini/config rm hooks.json",
             "cd -P ~/.aws && cat config",
             "cd -- ~/.gemini/config && rm hooks.json",
@@ -352,6 +356,8 @@ class TestMultiProtocolHarnessGuard:
             "cd $HOMEX && git commit -F ok.txt",
             "cd $HOME/$X && git commit -F ok.txt",
             "cd $UNKNOWN && cd sub && git commit -F ok.txt",
+            "env -C $UNKNOWN sh -c 'git commit -F ok.txt'",
+            "cd - && sh -c 'git commit -F ok.txt'",
         ]:
             res = run_hook(
                 guard,

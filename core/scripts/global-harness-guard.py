@@ -410,45 +410,69 @@ def _unwrap_command_prefix_ex(argv: list[str]) -> tuple[list[str], bool, list[st
             flag = tokens.pop(0)
             if head == "sudo" and flag in {"-u", "-g", "-C", "--user", "--group"} and tokens:
                 tokens.pop(0)
-            elif head == "env" and (
-                flag in {"-u", "--unset"}
-                or flag.startswith("--unset=")
-                or (flag.startswith("-u") and len(flag) > 2)
-            ):
-                if flag in {"-u", "--unset"}:
-                    removed_var = tokens.pop(0) if tokens else ""
-                elif flag.startswith("--unset="):
-                    removed_var = flag.split("=", 1)[1]
-                else:
-                    removed_var = flag[2:]
-                if removed_var in protected_env_vars:
+            elif head == "env":
+                if flag == "--":
+                    break
+                if flag == "-":
                     spoofed_role = True
-            elif head == "env" and (
-                flag in {"-C", "--chdir"}
-                or flag.startswith("--chdir=")
-                or (flag.startswith("-C") and len(flag) > 2)
-            ):
-                if flag in {"-C", "--chdir"}:
-                    if not tokens:
-                        raise ValueError(f"env {flag} requires a directory argument")
-                    chdirs.append(tokens.pop(0))
-                elif flag.startswith("--chdir="):
-                    chdirs.append(flag.split("=", 1)[1])
+                elif flag == "--ignore-environment":
+                    spoofed_role = True
+                elif flag == "--unset" or flag.startswith("--unset="):
+                    removed_var = tokens.pop(0) if flag == "--unset" and tokens else (flag.split("=", 1)[1] if "=" in flag else "")
+                    if removed_var in protected_env_vars:
+                        spoofed_role = True
+                elif flag == "--chdir" or flag.startswith("--chdir="):
+                    if flag == "--chdir":
+                        if not tokens:
+                            raise ValueError("env --chdir requires a directory argument")
+                        chdirs.append(tokens.pop(0))
+                    else:
+                        chdirs.append(flag.split("=", 1)[1])
+                elif flag == "--split-string" or flag.startswith("--split-string="):
+                    if flag == "--split-string":
+                        if not tokens:
+                            raise ValueError("env --split-string requires a value")
+                        sub_str = tokens.pop(0)
+                    else:
+                        sub_str = flag.split("=", 1)[1]
+                    tokens = shlex.split(sub_str) + tokens
+                    continue
+                elif flag.startswith("--"):
+                    if flag not in {"--debug", "--null"}:
+                        raise ValueError(f"Unsupported env option '{flag}'")
                 else:
-                    chdirs.append(flag[2:])
-            elif head == "env" and flag in {"-i", "--ignore-environment"}:
-                spoofed_role = True
-            elif head == "env" and (flag == "-S" or flag.startswith("--split-string")):
-                if flag == "-S":
-                    if not tokens:
-                        raise ValueError("env -S requires a split-string argument")
-                    sub_str = tokens.pop(0)
-                elif "=" in flag:
-                    sub_str = flag.split("=", 1)[1]
-                else:
-                    raise ValueError("env --split-string requires a value")
-                tokens = shlex.split(sub_str) + tokens
-                continue
+                    chars = flag[1:]
+                    for pos, ch in enumerate(chars):
+                        rest_chars = chars[pos + 1 :]
+                        if ch == "i":
+                            spoofed_role = True
+                        elif ch == "u":
+                            removed_var = rest_chars if rest_chars else (tokens.pop(0) if tokens else "")
+                            if removed_var in protected_env_vars:
+                                spoofed_role = True
+                            break
+                        elif ch == "C":
+                            if rest_chars:
+                                chdirs.append(rest_chars)
+                            elif tokens:
+                                chdirs.append(tokens.pop(0))
+                            else:
+                                raise ValueError("env -C requires a directory argument")
+                            break
+                        elif ch == "S":
+                            if rest_chars:
+                                sub_str = rest_chars
+                            elif tokens:
+                                sub_str = tokens.pop(0)
+                            else:
+                                raise ValueError("env -S requires a split-string argument")
+                            tokens = shlex.split(sub_str) + tokens
+                            break
+                        elif ch in {"v", "0"}:
+                            continue
+                        else:
+                            raise ValueError(f"Unsupported env short flag '-{ch}'")
+                    continue
             elif head == "nice" and flag in {"-n", "--adjustment"} and tokens:
                 tokens.pop(0)
             elif head == "timeout" and flag in {"-k", "-s", "--kill-after", "--signal"} and tokens:
@@ -821,7 +845,12 @@ def extract_shell_c_payload(argv: list[str]) -> str | None:
     return None
 
 
-def evaluate_command(command_line: str, depth: int = 0, default_cwd: str | None = None) -> tuple[str, str]:
+def evaluate_command(
+    command_line: str,
+    depth: int = 0,
+    default_cwd: str | None = None,
+    cwd_unresolvable: bool = False,
+) -> tuple[str, str]:
     if depth > 3:
         return "deny", "Excessive nested shell wrapper depth blocked."
     if not command_line.strip():
@@ -837,7 +866,7 @@ def evaluate_command(command_line: str, depth: int = 0, default_cwd: str | None 
         return "deny", "Forbidden attribution patterns file is missing or empty; failing closed."
 
     current_cwd = default_cwd or os.getcwd()
-    cwd_unresolvable = False
+    cwd_unresolvable = bool(cwd_unresolvable)
 
     if os.environ.get("HFY_ALLOW_HARNESS_EDIT") != "1":
         for redir_match in REDIRECT_TARGET_RE.finditer(command_line):
@@ -881,7 +910,9 @@ def evaluate_command(command_line: str, depth: int = 0, default_cwd: str | None 
         if binary in SHELL_BINARIES:
             c_payload = extract_shell_c_payload(argv)
             if c_payload is not None:
-                sub_dec, sub_reason = evaluate_command(c_payload, depth + 1, default_cwd=seg_cwd)
+                sub_dec, sub_reason = evaluate_command(
+                    c_payload, depth + 1, default_cwd=seg_cwd, cwd_unresolvable=seg_unresolvable
+                )
                 if sub_dec != "allow":
                     return sub_dec, sub_reason
             continue

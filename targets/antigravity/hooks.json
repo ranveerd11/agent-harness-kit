@@ -28,5 +28,20 @@
         ]
       }
     ]
+  },
+  "post-tool-secret-scrubber": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "run_command|call_mcp_tool|mcp_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -f \"$HOME/.gemini/config/scripts/post-tool-secret-scrubber.py\" ]; then out=$(python3 \"$HOME/.gemini/config/scripts/post-tool-secret-scrubber.py\" 2>/dev/null) && [ -n \"$out\" ] && printf '%s\\n' \"$out\" || printf '{}\\n'; else printf '{}\\n'; fi",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }

@@ -524,6 +524,7 @@ def install_common_core(sess: TargetSession, models_src: Path, include_skills: b
         sess.copy_file(models_src, root / "harness/models.env")
     sess.sync_dir(repo / "core/rules", root / "rules")
     sess.copy_file(repo / "core/scripts/global-harness-guard.py", root / "scripts/global-harness-guard.py", executable=True)
+    sess.copy_file(repo / "core/scripts/post-tool-secret-scrubber.py", root / "scripts/post-tool-secret-scrubber.py", executable=True)
     sess.copy_file(repo / "core/scripts/openqodex-push-gate.py", root / "scripts/openqodex-push-gate.py", executable=True)
     sess.copy_file(repo / "core/scripts/modern-web-bridge.py", root / "scripts/modern-web-bridge.py", executable=True)
     sess.sync_dir(repo / "core/scripts/tests", root / "scripts/tests")

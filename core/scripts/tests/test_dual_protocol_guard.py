@@ -250,5 +250,89 @@ class TestMultiProtocolHarnessGuard:
         assert guard.main(["--check-cmd", "env -i git status"]) == 1
         assert guard.main(["--check-cmd", "env -u HFY_TIER_ROLE git status"]) == 1
         assert guard.main(["--check-cmd", 'python3 -c "open(\'settings.json\', \'w\')"']) == 1
+        assert guard.main(["--check-cmd", 'python3.12 -c "open(\'settings.json\', \'w\')"']) == 1
         assert guard.main(["--check-cmd", "git commit -m 'bad $(whoami)'"]) == 1
+
+    def test_hardened_parser_wrappers_mcp_shell_and_relative_cwd(self, monkeypatch, tmp_path):
+        guard = load_guard()
+        pfile = tmp_path / "patterns.txt"
+        pfile.write_text(r"\btest_synthetic_vendor\b" + "\n", encoding="utf-8")
+        monkeypatch.setenv("HFY_PATTERNS_FILE", str(pfile))
+        monkeypatch.delenv("HFY_TIER_ROLE", raising=False)
+
+        for cmd in [
+            "(git push --force origin main)",
+            "{ git reset --hard HEAD~1; }",
+            "if true; then git push --force origin main; fi",
+            "env -S 'git push --force origin main'",
+            "nice -n -5 git reset --hard HEAD~1",
+            "timeout -k 5 -s KILL 1.5 git reset --hard HEAD~1",
+            "sudo --user=root git push --force origin main",
+            "python3.12 -c \"open('.env').read()\"",
+            "node --eval \"require('fs').readFileSync('.env.local')\"",
+            "perl -ne \"open(F, '.env')\"",
+            "perl -pe \"open(F, '.env')\"",
+            "node --print=\"require('fs').readFileSync('.env')\"",
+            "php -r \"file_get_contents('.env');\"",
+            "git commit -F '$HOMEX/msg.txt'",
+            "dd of=~/.gemini/config/hooks.json if=/dev/null",
+        ]:
+            assert guard.main(["--check-cmd", cmd]) == 1, f"Expected deny for {cmd!r}"
+
+        assert guard.main(["--check-cmd", 'git commit -m "fix (x): handle {braces} and do it cleanly"']) == 0
+
+        # ctx_execute with language=shell routes through evaluate_command
+        for shell_code in [
+            "cat ~/.ssh/id_rsa",
+            "echo x > ~/.gemini/config/settings.json",
+            "rm ~/.gemini/config/scripts/global-harness-guard.py",
+        ]:
+            res = run_hook(
+                guard,
+                {
+                    "toolCall": {
+                        "name": "call_mcp_tool",
+                        "args": {
+                            "ServerName": "context-mode_context-mode",
+                            "ToolName": "ctx_execute",
+                            "Arguments": {"language": "shell", "code": shell_code},
+                        },
+                    }
+                },
+                monkeypatch,
+            )
+            assert _is_denied("agy", res), f"Expected deny for ctx_execute shell {shell_code!r}, got {res}"
+
+        # Relative -F resolution via workspacePaths / cd / git -C and strict $HOME var check
+        ws = tmp_path / "ws"
+        sub = ws / "sub"
+        sub.mkdir(parents=True)
+        (sub / "bad.txt").write_text("feat: test_synthetic_vendor\n", encoding="utf-8")
+        (sub / "ok.txt").write_text("feat: clean\n", encoding="utf-8")
+
+        for cmd in [
+            "cd sub && git commit -F bad.txt",
+            "git -C sub commit -F bad.txt",
+            "cd $HOMEX && git commit -F ok.txt",
+            "cd $HOME/$X && git commit -F ok.txt",
+        ]:
+            res = run_hook(
+                guard,
+                {
+                    "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+                    "workspacePaths": [str(ws)],
+                },
+                monkeypatch,
+            )
+            assert _is_denied("agy", res), f"Expected deny for {cmd!r}, got {res}"
+
+        res_ok = run_hook(
+            guard,
+            {
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "git -C sub commit -F ok.txt"}},
+                "workspacePaths": [str(ws)],
+            },
+            monkeypatch,
+        )
+        assert _is_allowed("agy", res_ok)
 

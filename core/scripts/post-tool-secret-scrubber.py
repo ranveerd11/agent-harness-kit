@@ -33,19 +33,19 @@ SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "[REDACTED:PRIVATE_KEY]",
     ),
     (
-        re.compile(r"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,256}\b"),
+        re.compile(r"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,256}(?![A-Za-z0-9_-])"),
         "[REDACTED:ANTHROPIC_KEY]",
     ),
     (
-        re.compile(r"(?<![A-Za-z0-9_-])sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,256}\b"),
+        re.compile(r"(?<![A-Za-z0-9_-])sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,256}(?![A-Za-z0-9_-])"),
         "[REDACTED:OPENAI_KEY]",
     ),
     (
-        re.compile(r"(?<![A-Za-z0-9_-])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,128}\b"),
+        re.compile(r"(?<![A-Za-z0-9_-])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,128}(?![A-Za-z0-9_-])"),
         "[REDACTED:STRIPE_KEY]",
     ),
     (
-        re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9]{32,128}\b"),
+        re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9]{32,128}(?![A-Za-z0-9_-])"),
         "[REDACTED:API_KEY]",
     ),
     (
@@ -53,24 +53,24 @@ SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "[REDACTED:AWS_ACCESS_KEY]",
     ),
     (
-        re.compile(r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9_]{30,255}|github_pat_[A-Za-z0-9_]{30,255})\b"),
+        re.compile(r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9_]{30,255}|github_pat_[A-Za-z0-9_]{30,255})(?![A-Za-z0-9_])"),
         "[REDACTED:GITHUB_TOKEN]",
     ),
     (
-        re.compile(r"(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}\b"),
+        re.compile(r"(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])"),
         "[REDACTED:GOOGLE_API_KEY]",
     ),
     (
-        re.compile(r"(?<![A-Za-z0-9._-])ya29\.[0-9A-Za-z._-]{30,256}\b"),
+        re.compile(r"(?<![A-Za-z0-9._-])ya29\.[0-9A-Za-z._-]{30,256}(?![A-Za-z0-9._-])"),
         "[REDACTED:GOOGLE_OAUTH_TOKEN]",
     ),
     (
-        re.compile(r"(?<![A-Za-z0-9-])xox[baprs]-[0-9A-Za-z-]{10,200}\b"),
+        re.compile(r"(?<![A-Za-z0-9-])xox[baprs]-[0-9A-Za-z-]{10,200}(?![A-Za-z0-9-])"),
         "[REDACTED:SLACK_TOKEN]",
     ),
     (
         re.compile(
-            r"(?i)(Authorization\s*:\s*Bearer\s+)eyJ[A-Za-z0-9_-]{10,200}\.eyJ[A-Za-z0-9_-]{10,400}\.[A-Za-z0-9_-]{10,200}"
+            r"(?i)(Authorization\s*:\s*Bearer\s+)eyJ[A-Za-z0-9_-]{10,512}\.eyJ[A-Za-z0-9_-]{10,4096}\.[A-Za-z0-9_-]{10,1024}(?![A-Za-z0-9_-])"
         ),
         r"\1[REDACTED:JWT]",
     ),

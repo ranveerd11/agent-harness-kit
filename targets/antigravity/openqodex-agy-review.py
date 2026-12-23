@@ -148,9 +148,12 @@ def extract_findings_object(raw_out: str) -> dict:
             return obj
     for obj in candidates:
         if isinstance(obj.get("response"), str):
-            inner = extract_findings_object(obj["response"])
-            if inner:
-                return inner
+            try:
+                inner = extract_findings_object(obj["response"])
+                if inner:
+                    return inner
+            except ValueError:
+                continue
     if candidates:
         return candidates[0]
     raise ValueError("Reviewer model did not emit a valid JSON object.")

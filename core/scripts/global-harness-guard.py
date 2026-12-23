@@ -157,6 +157,7 @@ def _has_unresolvable_var(path_str: str) -> bool:
 
 
 def _extract_inline_code_args(argv: list[str]) -> list[str]:
+    binary = Path(argv[0]).name
     snippets: list[str] = []
     idx = 1
     while idx < len(argv):
@@ -169,11 +170,28 @@ def _extract_inline_code_args(argv: list[str]) -> list[str]:
             snippets.append(tok.split("=", 1)[1])
             idx += 1
             continue
-        if tok.startswith("-") and not tok.startswith("--") and any(ch in tok[1:] for ch in ("c", "e", "p", "r")):
-            if idx + 1 < len(argv):
-                snippets.append(argv[idx + 1])
-                idx += 2
-                continue
+        if tok.startswith("-") and not tok.startswith("--"):
+            flags = tok[1:]
+            matched = False
+            for code_flag in ("c", "e", "r"):
+                if code_flag in flags:
+                    pos = flags.index(code_flag)
+                    attached = flags[pos + 1 :]
+                    if attached:
+                        snippets.append(attached)
+                    elif idx + 1 < len(argv):
+                        snippets.append(argv[idx + 1])
+                        idx += 1
+                    matched = True
+                    break
+            if not matched and binary.startswith("node") and "p" in flags:
+                pos = flags.index("p")
+                attached = flags[pos + 1 :]
+                if attached:
+                    snippets.append(attached)
+                elif idx + 1 < len(argv):
+                    snippets.append(argv[idx + 1])
+                    idx += 1
         idx += 1
     return snippets
 
@@ -329,7 +347,7 @@ def split_shell_segments(command_line: str) -> list[list[str]]:
     cleaned = preprocess_shell_command(command_line)
     if not cleaned.strip():
         return []
-    lexer = shlex.shlex(cleaned, posix=True, punctuation_chars=";&|><(){}\n")
+    lexer = shlex.shlex(cleaned, posix=True, punctuation_chars=";&|><()\n")
     lexer.whitespace = " \t\r"
     lexer.commenters = ""
     lexer.whitespace_split = True
@@ -337,7 +355,7 @@ def split_shell_segments(command_line: str) -> list[list[str]]:
     segments: list[list[str]] = []
     current: list[str] = []
     for tok in tokens:
-        if set(tok) <= {";", "&", "|", "(", ")", "{", "}", "\n"}:
+        if set(tok) <= {";", "&", "|", "(", ")", "\n"} or tok in {"{", "}"}:
             if current:
                 segments.append(current)
                 current = []
@@ -398,7 +416,7 @@ def unwrap_command_prefix(argv: list[str]) -> tuple[list[str], bool]:
                 else:
                     raise ValueError("env --split-string requires a value")
                 tokens = shlex.split(sub_str) + tokens
-                break
+                continue
             elif head == "nice" and flag in {"-n", "--adjustment"} and tokens:
                 tokens.pop(0)
             elif head == "timeout" and flag in {"-k", "-s", "--kill-after", "--signal"} and tokens:
@@ -813,8 +831,12 @@ def evaluate_command(command_line: str, depth: int = 0, default_cwd: str | None 
                 if dest == "-" or _has_unresolvable_var(dest):
                     cwd_unresolvable = True
                 else:
-                    current_cwd = str(_normalize_candidate_path(dest, base_cwd=current_cwd))
-                    cwd_unresolvable = False
+                    expanded_dest = os.path.expanduser(HOME_VAR_RE.sub(str(Path.home()), dest))
+                    if Path(expanded_dest).is_absolute():
+                        current_cwd = str(Path(expanded_dest).resolve(strict=False))
+                        cwd_unresolvable = False
+                    elif not cwd_unresolvable:
+                        current_cwd = str(_normalize_candidate_path(dest, base_cwd=current_cwd))
             continue
 
         if binary in SHELL_BINARIES:

@@ -55,10 +55,14 @@ class TestPostToolSecretScrubber:
         oai_key = "sk-proj-" + "C" * 32
         stripe_key = "sk_live_" + "D" * 24
         gen_sk = "sk-" + "E" * 40
-        g_api = "AIza" + "F" * 35
+        g_api = "AIza" + "F" * 34 + "-"
         g_oauth = "ya29." + "G" * 40
         slack = "xoxb-" + "1234567890-abcdefghij"
-        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        jwt = (
+            "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9."
+            + "eyJ" + "A" * 600 + "."
+            + "S" * 342
+        )
         db_url = "postgresql://admin:s3cr3tPass!@db.internal:5432/app"
 
         raw = "\n".join(

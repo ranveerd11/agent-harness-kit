@@ -88,7 +88,7 @@ def probe_agy_flags(agy_bin: str) -> set[str]:
         help_text = f"{proc.stdout}\n{proc.stderr}"
     except Exception:
         return set()
-    return {flag for flag in ("--print-timeout", "--json-schema") if flag in help_text}
+    return {flag for flag in ("--print-timeout", "--json-schema", "--output-format") if flag in help_text}
 
 
 def load_review_model() -> str:
@@ -295,8 +295,8 @@ def main(argv: list[str] | None = None) -> int:
     agy_cmd = [agy_bin, "--model", model_id, "--disable-slash-commands"]
     if "--print-timeout" in supported_flags:
         agy_cmd.extend(["--print-timeout", f"{timeout_s}s"])
-    if "--json-schema" in supported_flags:
-        agy_cmd.extend(["--json-schema", OPENQODEX_FINDINGS_SCHEMA_JSON])
+    if "--json-schema" in supported_flags and "--output-format" in supported_flags:
+        agy_cmd.extend(["--output-format", "json", "--json-schema", OPENQODEX_FINDINGS_SCHEMA_JSON])
     agy_cmd.extend(["-p", prompt])
     outer_timeout = timeout_s + OUTER_TIMEOUT_GRACE_SEC if "--print-timeout" in supported_flags else timeout_s
 
@@ -328,6 +328,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         parsed = json.loads(m_json.group(0))
+        if isinstance(parsed, dict) and isinstance(parsed.get("structured_output"), dict):
+            parsed = parsed["structured_output"]
+        elif isinstance(parsed, dict) and "version" not in parsed and isinstance(parsed.get("response"), str):
+            m_inner = re.search(r"\{[\s\S]*\}", parsed["response"])
+            if m_inner:
+                parsed = json.loads(m_inner.group(0))
         validated = validate_findings_schema(parsed, short_id)
     except Exception as exc:
         sys.stderr.write(f"Error: Failed to parse/validate reviewer JSON: {exc}\n")

@@ -267,6 +267,14 @@ class TestMultiProtocolHarnessGuard:
             "env -S 'git push --force origin main'",
             "env -S '-i git status'",
             "env -S '-u HFY_TIER_ROLE git status'",
+            "env --unset=HFY_TIER_ROLE git status",
+            "env -uHFY_TIER_ROLE git status",
+            "env -C ~/.aws cat config",
+            "env --chdir=~/.gemini/config rm hooks.json",
+            "cd -P ~/.aws && cat config",
+            "cd -- ~/.gemini/config && rm hooks.json",
+            "perl -p -e \"open(F, '.env')\"",
+            "ruby -p -e \"File.read('.env')\"",
             "cat ${HOME}/.ssh/id_rsa",
             "rm ${HOME}/.gemini/config/hooks.json",
             "nice -n -5 git reset --hard HEAD~1",
@@ -309,6 +317,27 @@ class TestMultiProtocolHarnessGuard:
                 monkeypatch,
             )
             assert _is_denied("agy", res), f"Expected deny for ctx_execute shell {shell_code!r}, got {res}"
+
+        # ctx_batch dict entries and malformed entries fail closed
+        for bad_batch in [
+            [{"label": "reset", "command": "git reset --hard HEAD~1"}],
+            [{"label": "missing-cmd"}],
+        ]:
+            res = run_hook(
+                guard,
+                {
+                    "toolCall": {
+                        "name": "call_mcp_tool",
+                        "args": {
+                            "ServerName": "context-mode_context-mode",
+                            "ToolName": "ctx_batch",
+                            "Arguments": {"commands": bad_batch, "queries": ["x"]},
+                        },
+                    }
+                },
+                monkeypatch,
+            )
+            assert _is_denied("agy", res), f"Expected deny for ctx_batch {bad_batch!r}, got {res}"
 
         # Relative -F resolution via workspacePaths / cd / git -C and strict $HOME var check
         ws = tmp_path / "ws"

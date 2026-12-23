@@ -162,7 +162,10 @@ def _extract_inline_code_args(argv: list[str]) -> list[str]:
     idx = 1
     while idx < len(argv):
         tok = argv[idx]
-        if tok in {"-c", "-e", "-p", "-r", "--eval", "--print"} and idx + 1 < len(argv):
+        if (
+            tok in {"-c", "-e", "-r", "--eval", "--print"}
+            or (tok == "-p" and binary.startswith("node"))
+        ) and idx + 1 < len(argv):
             snippets.append(argv[idx + 1])
             idx += 2
             continue
@@ -368,14 +371,27 @@ def split_shell_segments(command_line: str) -> list[list[str]]:
     return segments
 
 
-def unwrap_command_prefix(argv: list[str]) -> tuple[list[str], bool]:
+def _apply_cd_target(current_cwd: str, cwd_unresolvable: bool, dest: str) -> tuple[str, bool]:
+    if dest == "-" or _has_unresolvable_var(dest):
+        return current_cwd, True
+    expanded_dest = os.path.expanduser(HOME_VAR_RE.sub(str(Path.home()), dest))
+    if Path(expanded_dest).is_absolute():
+        return str(Path(expanded_dest).resolve(strict=False)), False
+    if cwd_unresolvable:
+        return current_cwd, True
+    return str(_normalize_candidate_path(dest, base_cwd=current_cwd)), False
+
+
+def _unwrap_command_prefix_ex(argv: list[str]) -> tuple[list[str], bool, list[str]]:
     tokens = list(argv)
     spoofed_role = False
+    chdirs: list[str] = []
+    protected_env_vars = {"HFY_TIER_ROLE", "HFY_TIER_DEPTH", "HFY_PATTERNS_FILE", "HFY_PROTECT_HARNESS"}
     while tokens:
         idx = 0
         while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
             key = tokens[idx].split("=", 1)[0]
-            if key in {"HFY_TIER_ROLE", "HFY_TIER_DEPTH", "HFY_PATTERNS_FILE", "HFY_PROTECT_HARNESS"}:
+            if key in protected_env_vars:
                 spoofed_role = True
             if key.isidentifier():
                 idx += 1
@@ -383,27 +399,43 @@ def unwrap_command_prefix(argv: list[str]) -> tuple[list[str], bool]:
             break
         tokens = tokens[idx:]
         if not tokens:
-            return [], spoofed_role
+            return [], spoofed_role, chdirs
         head = Path(tokens[0]).name
-        if head in {"unset", "export"} and any(
-            v in t
-            for t in tokens[1:]
-            for v in ("HFY_TIER_ROLE", "HFY_TIER_DEPTH", "HFY_PATTERNS_FILE", "HFY_PROTECT_HARNESS")
-        ):
+        if head in {"unset", "export"} and any(v in t for t in tokens[1:] for v in protected_env_vars):
             spoofed_role = True
         if head not in WRAPPER_BINARIES:
-            return tokens, spoofed_role
+            return tokens, spoofed_role, chdirs
         tokens = tokens[1:]
         while tokens and tokens[0].startswith("-"):
             flag = tokens.pop(0)
             if head == "sudo" and flag in {"-u", "-g", "-C", "--user", "--group"} and tokens:
                 tokens.pop(0)
-            elif head == "env" and flag in {"-u", "--unset"} and tokens:
-                removed_var = tokens.pop(0)
-                if removed_var in {"HFY_TIER_ROLE", "HFY_TIER_DEPTH", "HFY_PATTERNS_FILE", "HFY_PROTECT_HARNESS"}:
+            elif head == "env" and (
+                flag in {"-u", "--unset"}
+                or flag.startswith("--unset=")
+                or (flag.startswith("-u") and len(flag) > 2)
+            ):
+                if flag in {"-u", "--unset"}:
+                    removed_var = tokens.pop(0) if tokens else ""
+                elif flag.startswith("--unset="):
+                    removed_var = flag.split("=", 1)[1]
+                else:
+                    removed_var = flag[2:]
+                if removed_var in protected_env_vars:
                     spoofed_role = True
-            elif head == "env" and flag in {"-C", "--chdir"} and tokens:
-                tokens.pop(0)
+            elif head == "env" and (
+                flag in {"-C", "--chdir"}
+                or flag.startswith("--chdir=")
+                or (flag.startswith("-C") and len(flag) > 2)
+            ):
+                if flag in {"-C", "--chdir"}:
+                    if not tokens:
+                        raise ValueError(f"env {flag} requires a directory argument")
+                    chdirs.append(tokens.pop(0))
+                elif flag.startswith("--chdir="):
+                    chdirs.append(flag.split("=", 1)[1])
+                else:
+                    chdirs.append(flag[2:])
             elif head == "env" and flag in {"-i", "--ignore-environment"}:
                 spoofed_role = True
             elif head == "env" and (flag == "-S" or flag.startswith("--split-string")):
@@ -423,7 +455,12 @@ def unwrap_command_prefix(argv: list[str]) -> tuple[list[str], bool]:
                 tokens.pop(0)
         if head == "timeout" and tokens and re.match(r"^\d+(\.\d+)?[smhd]?$", tokens[0]):
             tokens.pop(0)
-    return tokens, spoofed_role
+    return tokens, spoofed_role, chdirs
+
+
+def unwrap_command_prefix(argv: list[str]) -> tuple[list[str], bool]:
+    tokens, spoofed, _ = _unwrap_command_prefix_ex(argv)
+    return tokens, spoofed
 
 
 def resolve_patterns_path() -> Path | None:
@@ -810,7 +847,7 @@ def evaluate_command(command_line: str, depth: int = 0, default_cwd: str | None 
 
     for raw_argv in segments:
         try:
-            argv, spoofed = unwrap_command_prefix(raw_argv)
+            argv, spoofed, chdirs = _unwrap_command_prefix_ex(raw_argv)
         except ValueError as exc:
             return "deny", f"Unparseable command wrapper syntax blocked by safety gate: {exc}"
         if spoofed:
@@ -823,45 +860,47 @@ def evaluate_command(command_line: str, depth: int = 0, default_cwd: str | None 
             return "deny", "Direct 'eval' execution is blocked by global harness."
 
         if binary == "cd":
-            if len(argv) < 2:
+            cd_idx = 1
+            while cd_idx < len(argv) and argv[cd_idx].startswith("-") and argv[cd_idx] != "-":
+                opt = argv[cd_idx]
+                cd_idx += 1
+                if opt == "--":
+                    break
+            if cd_idx >= len(argv):
                 current_cwd = str(Path.home())
                 cwd_unresolvable = False
             else:
-                dest = argv[1]
-                if dest == "-" or _has_unresolvable_var(dest):
-                    cwd_unresolvable = True
-                else:
-                    expanded_dest = os.path.expanduser(HOME_VAR_RE.sub(str(Path.home()), dest))
-                    if Path(expanded_dest).is_absolute():
-                        current_cwd = str(Path(expanded_dest).resolve(strict=False))
-                        cwd_unresolvable = False
-                    elif not cwd_unresolvable:
-                        current_cwd = str(_normalize_candidate_path(dest, base_cwd=current_cwd))
+                current_cwd, cwd_unresolvable = _apply_cd_target(current_cwd, cwd_unresolvable, argv[cd_idx])
             continue
+
+        seg_cwd = current_cwd
+        seg_unresolvable = cwd_unresolvable
+        for cdir in chdirs:
+            seg_cwd, seg_unresolvable = _apply_cd_target(seg_cwd, seg_unresolvable, cdir)
 
         if binary in SHELL_BINARIES:
             c_payload = extract_shell_c_payload(argv)
             if c_payload is not None:
-                sub_dec, sub_reason = evaluate_command(c_payload, depth + 1, default_cwd=current_cwd)
+                sub_dec, sub_reason = evaluate_command(c_payload, depth + 1, default_cwd=seg_cwd)
                 if sub_dec != "allow":
                     return sub_dec, sub_reason
             continue
 
-        prot_reason = check_protected_harness_segment(argv, base_cwd=current_cwd)
+        prot_reason = check_protected_harness_segment(argv, base_cwd=seg_cwd)
         if prot_reason:
             return "deny", prot_reason
 
         reason: str | None = None
         if binary == "git":
             reason = check_git_segment(
-                argv, patterns, patterns_loaded, command_line, base_cwd=current_cwd, cwd_unresolvable=cwd_unresolvable
+                argv, patterns, patterns_loaded, command_line, base_cwd=seg_cwd, cwd_unresolvable=seg_unresolvable
             )
         elif binary == "gh":
             reason = check_gh_segment(
-                argv, patterns, patterns_loaded, command_line, base_cwd=current_cwd, cwd_unresolvable=cwd_unresolvable
+                argv, patterns, patterns_loaded, command_line, base_cwd=seg_cwd, cwd_unresolvable=seg_unresolvable
             )
         else:
-            reason = check_fs_segment(argv, base_cwd=current_cwd)
+            reason = check_fs_segment(argv, base_cwd=seg_cwd)
 
         if reason:
             return "deny", reason
@@ -896,10 +935,12 @@ def check_mcp_tool_call(tool_args: dict, default_cwd: str | None = None) -> tupl
         commands = mcp_args.get("commands")
         if isinstance(commands, list):
             for cmd in commands:
-                if isinstance(cmd, str):
-                    dec, reason = evaluate_command(cmd, default_cwd=default_cwd)
-                    if dec != "allow":
-                        return dec, reason
+                cmd_str = cmd if isinstance(cmd, str) else (cmd.get("command") if isinstance(cmd, dict) else None)
+                if not isinstance(cmd_str, str):
+                    return "deny", "MCP ctx_batch command entry has unsupported format; failing closed."
+                dec, reason = evaluate_command(cmd_str, default_cwd=default_cwd)
+                if dec != "allow":
+                    return dec, reason
 
     return "allow", ""
 

@@ -19,6 +19,76 @@ from pathlib import Path
 VALID_SEVERITIES = {"critical", "major", "minor", "nitpick", "info"}
 VALID_CATEGORIES = {"bug", "security", "performance", "maintainability", "style"}
 MODEL_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
+OUTER_TIMEOUT_GRACE_SEC = 15
+
+OPENQODEX_FINDINGS_SCHEMA_JSON = json.dumps(
+    {
+        "type": "object",
+        "required": ["version", "change_id", "summary", "reviewer", "findings", "dropped"],
+        "properties": {
+            "version": {"type": "integer", "const": 1},
+            "change_id": {"type": "string"},
+            "summary": {"type": "string"},
+            "reviewer": {"type": "string", "enum": ["subagent", "same-agent"]},
+            "findings": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": [
+                        "severity",
+                        "category",
+                        "confidence",
+                        "file_path",
+                        "line_number",
+                        "title",
+                        "description",
+                    ],
+                    "properties": {
+                        "severity": {"type": "string", "enum": sorted(VALID_SEVERITIES)},
+                        "category": {"type": "string", "enum": sorted(VALID_CATEGORIES)},
+                        "confidence": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                        "file_path": {"type": "string"},
+                        "line_number": {"type": "integer", "minimum": 1},
+                        "line_end": {"type": ["integer", "null"]},
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "suggested_change": {"type": ["string", "null"]},
+                        "source": {"type": ["string", "null"]},
+                        "candidate": {"type": ["string", "null"]},
+                    },
+                },
+            },
+            "dropped": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["candidate", "reason"],
+                    "properties": {
+                        "candidate": {"type": "string"},
+                        "reason": {"type": "string"},
+                    },
+                },
+            },
+        },
+    },
+    separators=(",", ":"),
+)
+
+
+def probe_agy_flags(agy_bin: str) -> set[str]:
+    """Detect optional CLI flags supported by the installed agy binary."""
+    try:
+        proc = subprocess.run(
+            [agy_bin, "--help"],
+            stdin=subprocess.DEVNULL,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        help_text = f"{proc.stdout}\n{proc.stderr}"
+    except Exception:
+        return set()
+    return {flag for flag in ("--print-timeout", "--json-schema") if flag in help_text}
 
 
 def load_review_model() -> str:
@@ -220,15 +290,25 @@ def main(argv: list[str] | None = None) -> int:
         "HFY_TIER_DEPTH": "1",
         "HFY_TIER_ROLE": "scout",
     }
+    agy_bin = resolve_agy_bin()
+    supported_flags = probe_agy_flags(agy_bin)
+    agy_cmd = [agy_bin, "--model", model_id, "--disable-slash-commands"]
+    if "--print-timeout" in supported_flags:
+        agy_cmd.extend(["--print-timeout", f"{timeout_s}s"])
+    if "--json-schema" in supported_flags:
+        agy_cmd.extend(["--json-schema", OPENQODEX_FINDINGS_SCHEMA_JSON])
+    agy_cmd.extend(["-p", prompt])
+    outer_timeout = timeout_s + OUTER_TIMEOUT_GRACE_SEC if "--print-timeout" in supported_flags else timeout_s
+
     try:
         proc2 = subprocess.run(
-            [resolve_agy_bin(), "--model", model_id, "--disable-slash-commands", "-p", prompt],
+            agy_cmd,
             cwd=str(repo_path),
             stdin=subprocess.DEVNULL,
             text=True,
             capture_output=True,
             env=agy_env,
-            timeout=timeout_s,
+            timeout=outer_timeout,
         )
     except subprocess.TimeoutExpired:
         sys.stderr.write(f"Error: Antigravity reviewer model '{model_id}' timed out after {timeout_s}s.\n")

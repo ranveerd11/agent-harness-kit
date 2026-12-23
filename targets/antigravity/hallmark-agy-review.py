@@ -18,6 +18,22 @@ HALLMARK_ROOT = Path.home() / ".agents" / "skills" / "hallmark"
 VALID_STAGES = {"hero", "finish"}
 VALID_FIRST_WORDS = {"ship", "fix", "recapture", "rebuild"}
 MODEL_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
+OUTER_TIMEOUT_GRACE_SEC = 15
+
+
+def probe_agy_flags(agy_bin: str) -> set[str]:
+    try:
+        proc = subprocess.run(
+            [agy_bin, "--help"],
+            stdin=subprocess.DEVNULL,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        help_text = f"{proc.stdout}\n{proc.stderr}"
+    except Exception:
+        return set()
+    return {flag for flag in ("--print-timeout",) if flag in help_text}
 
 
 def load_review_model() -> str:
@@ -177,15 +193,23 @@ def main(argv: list[str] | None = None) -> int:
         "HFY_TIER_ROLE": "scout",
     }
 
+    agy_bin = resolve_agy_bin()
+    supported_flags = probe_agy_flags(agy_bin)
+    agy_cmd = [agy_bin, "--model", model_id, "--disable-slash-commands"]
+    if "--print-timeout" in supported_flags:
+        agy_cmd.extend(["--print-timeout", f"{timeout_s}s"])
+    agy_cmd.extend(["-p", full_prompt])
+    outer_timeout = timeout_s + OUTER_TIMEOUT_GRACE_SEC if "--print-timeout" in supported_flags else timeout_s
+
     try:
         proc = subprocess.run(
-            [resolve_agy_bin(), "--model", model_id, "--disable-slash-commands", "-p", full_prompt],
+            agy_cmd,
             cwd=str(repo_root),
             stdin=subprocess.DEVNULL,
             text=True,
             capture_output=True,
             env=agy_env,
-            timeout=timeout_s,
+            timeout=outer_timeout,
         )
     except subprocess.TimeoutExpired:
         sys.stdout.write("fix\n- Reviewer timed out before completing screenshot inspection; inspect manually.\n")

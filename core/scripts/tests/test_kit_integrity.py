@@ -52,6 +52,21 @@ class TestKitIntegrity:
             assert isinstance(fm.get("tools"), list) and "Read" in fm["tools"]
             assert isinstance(fm.get("disallowedTools"), list) and "Bash" in fm["disallowedTools"]
 
+        expected_agy_agents = {
+            "repo-scout": {"model": "inherit", "tools": ["read_file", "search_web", "send_message"]},
+            "strategic-advisor": {"model": "pro", "tools": ["read_file", "send_message"]},
+        }
+        forbidden_ro_tools = {"run_command", "write_file", "edit_file", "call_mcp_tool", "invoke_subagent", "swarm", "run_workflow"}
+        for agent_md in (REPO_ROOT / "targets" / "antigravity" / "agents").glob("*/agent.md"):
+            fm = _parse_frontmatter(agent_md)
+            name = fm.get("name")
+            assert name in expected_agy_agents and fm.get("subagent") is True
+            assert fm.get("commandExecutionPolicy") == "off"
+            assert fm.get("model") == expected_agy_agents[name]["model"]
+            tools = fm.get("tools")
+            assert tools == expected_agy_agents[name]["tools"], f"Unexpected tools in {agent_md}: {tools}"
+            assert not (set(tools) & forbidden_ro_tools), f"Mutating tool in read-only agent {agent_md}: {tools}"
+
     def test_all_five_target_templates_and_configs_are_valid(self):
         if REPO_ROOT is None:
             return

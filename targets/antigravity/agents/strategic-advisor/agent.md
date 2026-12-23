@@ -3,7 +3,11 @@ name: strategic-advisor
 description: Skeptical senior architectural advisor invoked at three inflection points - Pre-Lock Plan Audit, 2-Strike Failure Circuit Breaker, and Pre-Commit Diff Audit.
 subagent: true
 mainAgent: false
-commandExecutionPolicy: off
+model: pro
+commandExecutionPolicy: "off"
+tools:
+  - read_file
+  - send_message
 ---
 
 # Tier-3 Strategic Advisor

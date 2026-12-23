@@ -211,11 +211,23 @@ agy_bin = sys.argv[1]
 timeout_s = int(sys.argv[2])
 model_id = sys.argv[3]
 prompt = sys.argv[4]
+outer_grace_s = 15
+supports_print_timeout = False
+try:
+    probe = subprocess.run([agy_bin, "--help"], stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=5)
+    supports_print_timeout = "--print-timeout" in (probe.stdout + "\n" + probe.stderr)
+except Exception:
+    supports_print_timeout = False
+cmd = [agy_bin, "--model", model_id, "--disable-slash-commands"]
+if supports_print_timeout:
+    cmd.extend(["--print-timeout", f"{timeout_s}s"])
+cmd.extend(["-p", prompt])
+outer_timeout = timeout_s + outer_grace_s if supports_print_timeout else timeout_s
 try:
     proc = subprocess.run(
-        [agy_bin, "--model", model_id, "--disable-slash-commands", "-p", prompt],
+        cmd,
         stdin=subprocess.DEVNULL,
-        timeout=timeout_s,
+        timeout=outer_timeout,
     )
     sys.exit(proc.returncode)
 except subprocess.TimeoutExpired:

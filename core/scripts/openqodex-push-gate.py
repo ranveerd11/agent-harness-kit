@@ -259,56 +259,36 @@ def find_git_push(cmd: str, default_cwd: str, depth: int = 0) -> tuple[bool, boo
     return False, False, current_cwd, []
 
 
-def main() -> int:
-    raw = sys.stdin.read()
-    try:
-        payload = json.loads(raw)
-        if not isinstance(payload, dict):
-            return emit("agy", "ask", "OpenQodex Push Gate: Malformed hook payload; confirm before proceeding.")
-    except json.JSONDecodeError:
-        return emit("agy", "ask", "OpenQodex Push Gate: Malformed JSON payload; confirm before proceeding.")
+SHELL_LANGUAGES = {"shell", "sh", "bash", "zsh", "powershell"}
 
-    if "toolCall" in payload and isinstance(payload["toolCall"], dict):
-        protocol = "agy"
-        tool_name = str(payload["toolCall"].get("name") or "")
-        args = payload["toolCall"].get("args") or {}
-        cmd = args.get("CommandLine")
-        workspaces = payload.get("workspacePaths") or []
-        default_cwd = (
-            workspaces[0]
-            if (isinstance(workspaces, list) and workspaces and isinstance(workspaces[0], str))
-            else os.getcwd()
-        )
-    elif "tool_name" in payload:
-        protocol = "claude"
-        tool_name = str(payload.get("tool_name") or "")
-        args = payload.get("tool_input") or {}
-        cmd = args.get("command")
-        default_cwd = str(payload.get("cwd") or os.getcwd())
-    elif payload.get("protocol") == "opencode" or payload.get("hook") == "tool.execute.before":
-        protocol = "opencode"
-        tool_name = str(payload.get("tool") or "")
-        args = payload.get("args") or {}
-        cmd = args.get("command")
-        default_cwd = str(payload.get("cwd") or os.getcwd())
-    else:
-        return emit("agy", "ask", "OpenQodex Push Gate: Missing tool payload.")
 
-    if tool_name not in {"run_command", "Bash", "bash", "shell"}:
-        return emit(protocol, "allow")
+def _extract_mcp_commands(mcp_tool: str, mcp_args: object) -> tuple[list[str], str | None]:
+    if not isinstance(mcp_args, dict):
+        return [], None
 
-    if not isinstance(cmd, str):
-        return emit(protocol, "ask", "OpenQodex Push Gate: Invalid command argument.")
+    if mcp_tool == "ctx_execute" or mcp_tool.endswith("_ctx_execute") or mcp_tool.endswith("__ctx_execute"):
+        lang = str(mcp_args.get("language") or "").strip().lower()
+        code = mcp_args.get("code")
+        if lang in SHELL_LANGUAGES and isinstance(code, str):
+            return [code], None
+        return [], None
 
-    has_push, spoofed_skip, target_cwd, push_args = find_git_push(cmd, default_cwd)
-    if spoofed_skip:
-        return emit(protocol, "deny", "Setting OPENQODEX_SKIP inside agent command string is forbidden by Global Rule 3.")
-    if not has_push:
-        return emit(protocol, "allow")
+    if mcp_tool == "ctx_batch" or mcp_tool.endswith("_ctx_batch") or mcp_tool.endswith("__ctx_batch"):
+        raw_cmds = mcp_args.get("commands")
+        if not isinstance(raw_cmds, list):
+            return [], None
+        extracted: list[str] = []
+        for entry in raw_cmds:
+            cmd_str = entry if isinstance(entry, str) else (entry.get("command") if isinstance(entry, dict) else None)
+            if not isinstance(cmd_str, str):
+                return [], "OpenQodex Push Gate: MCP ctx_batch command entry has unsupported format; confirm before proceeding."
+            extracted.append(cmd_str)
+        return extracted, None
 
-    if os.environ.get("OPENQODEX_SKIP") == "1":
-        return emit(protocol, "allow")
+    return [], None
 
+
+def _check_openqodex_push(protocol: str, target_cwd: str, push_args: list[str]) -> tuple[str, str]:
     oq_bin = os.environ.get("OPENQODEX_BIN", "").strip()
     oq_cmd = [oq_bin, "hook", "check"] if oq_bin else ["npx", "-y", "openqodex@0.12.0", "hook", "check"]
 
@@ -330,19 +310,19 @@ def main() -> int:
             timeout=12,
         )
     except Exception as exc:
-        return emit(protocol, "ask", f"OpenQodex Push Gate failed to execute check ({exc}); confirm before pushing.")
+        return "ask", f"OpenQodex Push Gate failed to execute check ({exc}); confirm before pushing."
 
     if proc.returncode != 0:
-        return emit(protocol, "ask", f"OpenQodex Push Gate exited {proc.returncode}; confirm before pushing.")
+        return "ask", f"OpenQodex Push Gate exited {proc.returncode}; confirm before pushing."
 
     stdout = proc.stdout.strip()
     if not stdout:
-        return emit(protocol, "allow")
+        return "allow", ""
 
     try:
         resp = json.loads(stdout)
     except json.JSONDecodeError:
-        return emit(protocol, "ask", "OpenQodex Push Gate returned non-JSON output; confirm before pushing.")
+        return "ask", "OpenQodex Push Gate returned non-JSON output; confirm before pushing."
 
     hso = resp.get("hookSpecificOutput") or {}
     perm_decision = hso.get("permissionDecision")
@@ -361,14 +341,93 @@ def main() -> int:
         review_hint = f'~/.gemini/config/scripts/tier-dispatch.sh openqodex-review --cwd "{target_cwd}"'
 
     if perm_decision in {"deny", "ask"}:
-        return emit(protocol, "ask", f"OpenQodex Push Gate: {reason_msg or 'Push blocked by OpenQodex.'}")
+        return "ask", f"OpenQodex Push Gate: {reason_msg or 'Push blocked by OpenQodex.'}"
 
     if re.search(r"has not reviewed|could not tell|blocks this push|unreviewed|blocked", reason_msg, re.IGNORECASE):
-        return emit(
-            protocol,
+        return (
             "ask",
             f"OpenQodex Push Gate: {reason_msg} Run '{review_hint}' first, or confirm to push anyway.",
         )
+
+    return "allow", ""
+
+
+def main() -> int:
+    raw = sys.stdin.read()
+    try:
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            return emit("agy", "ask", "OpenQodex Push Gate: Malformed hook payload; confirm before proceeding.")
+    except json.JSONDecodeError:
+        return emit("agy", "ask", "OpenQodex Push Gate: Malformed JSON payload; confirm before proceeding.")
+
+    if "toolCall" in payload and isinstance(payload["toolCall"], dict):
+        protocol = "agy"
+        tool_name = str(payload["toolCall"].get("name") or "")
+        args = payload["toolCall"].get("args") or {}
+        cmd = args.get("CommandLine") if isinstance(args, dict) else None
+        workspaces = payload.get("workspacePaths") or []
+        default_cwd = (
+            payload.get("cwd")
+            if isinstance(payload.get("cwd"), str) and payload.get("cwd")
+            else (
+                workspaces[0]
+                if (isinstance(workspaces, list) and workspaces and isinstance(workspaces[0], str))
+                else os.getcwd()
+            )
+        )
+    elif "tool_name" in payload:
+        protocol = "claude"
+        tool_name = str(payload.get("tool_name") or "")
+        args = payload.get("tool_input") or {}
+        cmd = args.get("command") if isinstance(args, dict) else None
+        default_cwd = str(payload.get("cwd") or os.getcwd())
+    elif payload.get("protocol") == "opencode" or payload.get("hook") == "tool.execute.before":
+        protocol = "opencode"
+        tool_name = str(payload.get("tool") or "")
+        args = payload.get("args") or {}
+        cmd = args.get("command") if isinstance(args, dict) else None
+        default_cwd = str(payload.get("cwd") or os.getcwd())
+    else:
+        return emit("agy", "ask", "OpenQodex Push Gate: Missing tool payload.")
+
+    if tool_name in {"run_command", "Bash", "bash", "shell"}:
+        if not isinstance(cmd, str):
+            return emit(protocol, "ask", "OpenQodex Push Gate: Invalid command argument.")
+        commands = [cmd]
+    elif tool_name == "call_mcp_tool" and isinstance(args, dict):
+        commands, err = _extract_mcp_commands(str(args.get("ToolName") or ""), args.get("Arguments"))
+        if err:
+            return emit(protocol, "ask", err)
+        if not commands:
+            return emit(protocol, "allow")
+    elif tool_name.endswith("ctx_execute") or tool_name.endswith("ctx_batch"):
+        commands, err = _extract_mcp_commands(tool_name, args)
+        if err:
+            return emit(protocol, "ask", err)
+        if not commands:
+            return emit(protocol, "allow")
+    else:
+        return emit(protocol, "allow")
+
+    detected_pushes: list[tuple[str, list[str]]] = []
+    for candidate_cmd in commands:
+        has_push, spoofed_skip, target_cwd, push_args = find_git_push(candidate_cmd, default_cwd)
+        if spoofed_skip:
+            return emit(protocol, "deny", "Setting OPENQODEX_SKIP inside agent command string is forbidden by Global Rule 3.")
+        if has_push:
+            detected_pushes.append((target_cwd, push_args))
+
+    if not detected_pushes:
+        return emit(protocol, "allow")
+
+    if os.environ.get("OPENQODEX_SKIP") == "1":
+        return emit(protocol, "allow")
+
+    for target_cwd, push_args in detected_pushes:
+        decision, reason = _check_openqodex_push(protocol, target_cwd, push_args)
+        if decision != "allow":
+            return emit(protocol, decision, reason)
 
     return emit(protocol, "allow")
 

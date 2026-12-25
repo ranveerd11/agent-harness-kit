@@ -379,3 +379,36 @@ class TestMultiProtocolHarnessGuard:
         )
         assert _is_allowed("agy", res_ok)
 
+
+    def test_protects_review_bridges_and_config_files(self, monkeypatch):
+        guard = load_guard()
+        home = Path.home()
+        monkeypatch.delenv("HFY_TIER_ROLE", raising=False)
+
+        newly_protected = [
+            ".gemini/config/scripts/openqodex-agy-review.py",
+            ".gemini/config/scripts/hallmark-agy-review.py",
+            ".gemini/config/scripts/modern-web-agy.py",
+            ".gemini/config/mcp_config.json",
+            ".gemini/config/config.json",
+            ".gemini/config/rules/open_source_contributor.md",
+            ".gemini/config/GEMINI.md",
+            ".claude/scripts/hallmark-claude-review.py",
+            ".claude/scripts/modern-web-bridge.py",
+            ".claude/CLAUDE.md",
+        ]
+        for rel in newly_protected:
+            path = str(home / rel)
+            res_edit = run_hook(
+                guard,
+                {"toolCall": {"name": "edit_file", "args": {"Path": path}}},
+                monkeypatch,
+            )
+            assert not _is_allowed("agy", res_edit), f"Expected non-allow for edit_file({rel}), got {res_edit}"
+
+            res_rm = run_hook(
+                guard,
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": f"rm ~/{rel}"}}},
+                monkeypatch,
+            )
+            assert _is_denied("agy", res_rm), f"Expected deny for rm ~/{rel}, got {res_rm}"

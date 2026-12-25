@@ -80,7 +80,11 @@ export const GlobalHarnessGuardPlugin = async () => {
         throw new Error(reason);
       }
 
-      if ((input.tool === "bash" || input.tool === "shell") && fs.existsSync(pushGateScript)) {
+      const isPushGateTool =
+        input.tool === "bash" ||
+        input.tool === "shell" ||
+        /(?:^|[_-])(?:ctx_execute|ctx_batch)$/.test(input.tool);
+      if (isPushGateTool && fs.existsSync(pushGateScript)) {
         const pushRes = runPythonGate(pushGateScript, payload, 15_000);
         if (pushRes.decision !== "allow") {
           const reason = typeof pushRes.reason === "string" && pushRes.reason

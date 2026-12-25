@@ -53,7 +53,7 @@ class TestKitIntegrity:
             assert isinstance(fm.get("disallowedTools"), list) and "Bash" in fm["disallowedTools"]
 
         expected_agy_agents = {
-            "repo-scout": {"model": "inherit", "tools": ["read_file", "search_web", "send_message"]},
+            "repo-scout": {"model": None, "tools": ["read_file", "search_web", "send_message"]},
             "strategic-advisor": {"model": "pro", "tools": ["read_file", "send_message"]},
         }
         forbidden_ro_tools = {"run_command", "write_file", "edit_file", "call_mcp_tool", "invoke_subagent", "swarm", "run_workflow"}

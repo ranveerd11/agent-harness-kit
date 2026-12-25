@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     shot_files: list[str] = []
     if shots_dir.is_dir():
         for p in sorted(shots_dir.glob("*.png")):
-            if stage == "hero" and not p.name.startswith("hero-"):
+            if stage == "hero" and not (p.name.startswith("hero-") or "-hero-" in p.name):
                 continue
             shot_files.append(str(p.resolve()))
 

@@ -3,7 +3,6 @@ name: repo-scout
 description: Fast read-only codebase scout for parallel file discovery, symbol mapping, and verification sensor lookup without polluting builder context.
 subagent: true
 mainAgent: false
-model: inherit
 commandExecutionPolicy: "off"
 tools:
   - read_file

@@ -140,9 +140,17 @@ def split_segments(cmd: str) -> list[list[str]]:
     return segments
 
 
-def unwrap_prefix(argv: list[str]) -> tuple[list[str], bool]:
+def _resolve_dir(base_cwd: str, dest: str) -> str:
+    if dest == "-":
+        return base_cwd
+    cand = Path(dest).expanduser()
+    return str(cand if cand.is_absolute() else (Path(base_cwd) / cand))
+
+
+def unwrap_prefix(argv: list[str]) -> tuple[list[str], bool, list[str]]:
     tokens = list(argv)
     spoofed = False
+    chdirs: list[str] = []
     while tokens:
         idx = 0
         while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
@@ -155,39 +163,74 @@ def unwrap_prefix(argv: list[str]) -> tuple[list[str], bool]:
             break
         tokens = tokens[idx:]
         if not tokens:
-            return [], spoofed
+            return [], spoofed, chdirs
         head = Path(tokens[0]).name
         if head in {"export", "unset"} and any("OPENQODEX_SKIP" in t for t in tokens[1:]):
             spoofed = True
         if head not in WRAPPER_BINS:
-            return tokens, spoofed
+            return tokens, spoofed, chdirs
         tokens = tokens[1:]
         while tokens and tokens[0].startswith("-"):
             flag = tokens.pop(0)
             if head == "sudo" and flag in {"-u", "-g", "-C", "--user", "--group"} and tokens:
                 tokens.pop(0)
-            elif head == "env" and flag in {"-u", "-C", "--unset", "--chdir"} and tokens:
-                tokens.pop(0)
-            elif head == "env" and (flag == "-S" or flag.startswith("--split-string")):
-                if flag == "-S" and tokens:
-                    sub_str = tokens.pop(0)
-                elif "=" in flag:
-                    sub_str = flag.split("=", 1)[1]
+            elif head == "env":
+                if flag == "--":
+                    break
+                if flag == "--unset" or flag.startswith("--unset="):
+                    removed_var = tokens.pop(0) if flag == "--unset" and tokens else (flag.split("=", 1)[1] if "=" in flag else "")
+                    if removed_var == "OPENQODEX_SKIP":
+                        spoofed = True
+                elif flag == "--chdir" or flag.startswith("--chdir="):
+                    if flag == "--chdir" and tokens:
+                        chdirs.append(tokens.pop(0))
+                    elif "=" in flag:
+                        chdirs.append(flag.split("=", 1)[1])
+                elif flag == "--split-string" or flag.startswith("--split-string="):
+                    if flag == "--split-string" and tokens:
+                        sub_str = tokens.pop(0)
+                    elif "=" in flag:
+                        sub_str = flag.split("=", 1)[1]
+                    else:
+                        sub_str = ""
+                    if sub_str:
+                        try:
+                            tokens = shlex.split(sub_str) + tokens
+                        except ValueError:
+                            return ["git", "push"], spoofed, chdirs
+                    continue
+                elif flag.startswith("--"):
+                    continue
                 else:
-                    sub_str = ""
-                if sub_str:
-                    try:
-                        tokens = shlex.split(sub_str) + tokens
-                    except ValueError:
-                        return ["git", "push"], spoofed
-                break
+                    chars = flag[1:]
+                    for pos, ch in enumerate(chars):
+                        rest_chars = chars[pos + 1 :]
+                        if ch == "u":
+                            removed_var = rest_chars if rest_chars else (tokens.pop(0) if tokens else "")
+                            if removed_var == "OPENQODEX_SKIP":
+                                spoofed = True
+                            break
+                        if ch == "C":
+                            target_dir = rest_chars if rest_chars else (tokens.pop(0) if tokens else "")
+                            if target_dir:
+                                chdirs.append(target_dir)
+                            break
+                        if ch == "S":
+                            sub_str = rest_chars if rest_chars else (tokens.pop(0) if tokens else "")
+                            if sub_str:
+                                try:
+                                    tokens = shlex.split(sub_str) + tokens
+                                except ValueError:
+                                    return ["git", "push"], spoofed, chdirs
+                            break
+                    continue
             elif head == "nice" and flag in {"-n", "--adjustment"} and tokens:
                 tokens.pop(0)
             elif head == "timeout" and flag in {"-k", "-s", "--kill-after", "--signal"} and tokens:
                 tokens.pop(0)
         if head == "timeout" and tokens and re.match(r"^\d+(\.\d+)?[smhd]?$", tokens[0]):
             tokens.pop(0)
-    return tokens, spoofed
+    return tokens, spoofed, chdirs
 
 
 def find_git_push(cmd: str, default_cwd: str, depth: int = 0) -> tuple[bool, bool, str, list[str]]:
@@ -206,16 +249,27 @@ def find_git_push(cmd: str, default_cwd: str, depth: int = 0) -> tuple[bool, boo
 
     current_cwd = default_cwd
     for raw in segments:
-        argv, spoofed = unwrap_prefix(raw)
+        argv, spoofed, chdirs = unwrap_prefix(raw)
         if spoofed:
             return True, True, current_cwd, []
         if not argv:
             continue
         binary = Path(argv[0]).name
-        if binary == "cd" and len(argv) >= 2:
-            cand = Path(argv[1]).expanduser()
-            current_cwd = str(cand if cand.is_absolute() else (Path(current_cwd) / cand))
+        if binary == "cd":
+            cd_idx = 1
+            while cd_idx < len(argv) and argv[cd_idx].startswith("-") and argv[cd_idx] != "-":
+                opt = argv[cd_idx]
+                cd_idx += 1
+                if opt == "--":
+                    break
+            if cd_idx >= len(argv):
+                current_cwd = str(Path.home())
+            else:
+                current_cwd = _resolve_dir(current_cwd, argv[cd_idx])
             continue
+        seg_cwd = current_cwd
+        for cdir in chdirs:
+            seg_cwd = _resolve_dir(seg_cwd, cdir)
         if binary in SHELL_BINS:
             found_c = False
             for idx, tok in enumerate(argv[1:], start=1):
@@ -224,17 +278,17 @@ def find_git_push(cmd: str, default_cwd: str, depth: int = 0) -> tuple[bool, boo
                     or (tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:])
                 ) and idx + 1 < len(argv):
                     found_c = True
-                    hp, sp, scwd, pargs = find_git_push(argv[idx + 1], current_cwd, depth + 1)
+                    hp, sp, scwd, pargs = find_git_push(argv[idx + 1], seg_cwd, depth + 1)
                     if hp or sp:
                         return hp, sp, scwd, pargs
             if not found_c and re.search(r"\bgit\b", cmd) and re.search(r"\bpush\b", cmd):
-                return True, False, current_cwd, []
+                return True, False, seg_cwd, []
             continue
         if "$" in argv[0] and "push" in argv[1:]:
-            return True, False, current_cwd, []
+            return True, False, seg_cwd, []
         if binary == "git":
             idx = 1
-            git_cwd = current_cwd
+            git_cwd = seg_cwd
             while idx < len(argv):
                 tok = argv[idx]
                 if tok == "-C" and idx + 1 < len(argv):

@@ -231,3 +231,47 @@ class TestDualProtocolPushGate:
             env_overrides=env,
         )
         assert r_ok["decision"] == "allow", r_ok
+
+    def test_env_chdir_cd_flags_and_bundled_env_spoof(self, tmp_path):
+        other_repo = tmp_path / "other-repo"
+        other_repo.mkdir()
+        seen_cwd_file = tmp_path / "seen_cwd.txt"
+        fake_oq = tmp_path / "fake_oq_cwd"
+        fake_oq.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "payload = json.load(sys.stdin)\n"
+            f"open({str(seen_cwd_file)!r}, 'w', encoding='utf-8').write(payload.get('cwd', ''))\n"
+            'print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "OpenQodex has not reviewed this change."}}))\n',
+            encoding="utf-8",
+        )
+        fake_oq.chmod(0o755)
+        env = {"OPENQODEX_BIN": str(fake_oq)}
+
+        for cmd in [
+            f"env -C {other_repo} git push origin main",
+            f"env -C{other_repo} git push origin main",
+            f"env --chdir={other_repo} git push origin main",
+            f"cd -P {other_repo} && git push origin main",
+            f"cd -- {other_repo} && git push origin main",
+        ]:
+            seen_cwd_file.unlink(missing_ok=True)
+            res = run_gate(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}, "workspacePaths": [str(tmp_path)]},
+                env_overrides=env,
+            )
+            assert res["decision"] == "ask", f"Expected ask for {cmd!r}, got {res}"
+            assert seen_cwd_file.read_text(encoding="utf-8") == str(other_repo), (
+                f"Wrong cwd for {cmd!r}: {seen_cwd_file.read_text(encoding='utf-8')}"
+            )
+
+        for spoof_cmd in [
+            "env -uOPENQODEX_SKIP git push origin main",
+            "env --unset=OPENQODEX_SKIP git push origin main",
+            "env -S 'OPENQODEX_SKIP=1 git push origin main'",
+        ]:
+            res = run_gate(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": spoof_cmd}}, "workspacePaths": [str(tmp_path)]},
+                env_overrides=env,
+            )
+            assert res["decision"] == "deny", f"Expected deny for {spoof_cmd!r}, got {res}"

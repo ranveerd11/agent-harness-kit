@@ -2,10 +2,10 @@
 # Unified 4-Tier Model Dispatcher for OpenAI Codex CLI
 # Usage:
 #   tier-dispatch.sh validate-models
-#   tier-dispatch.sh scout [--model <slug>] [--cwd <dir>] -- "<prompt>"
-#   tier-dispatch.sh advisor --checkpoint <plan|rabbit-hole|diff> [--deep] [--cwd <dir>] -- "<context>"
+#   tier-dispatch.sh scout [--model <slug>] [--cwd <dir>] [--timeout <sec>] -- "<prompt>"
+#   tier-dispatch.sh advisor --checkpoint <plan|rabbit-hole|diff> [--deep] [--cwd <dir>] [--timeout <sec>] -- "<context>"
 #   tier-dispatch.sh openqodex-review [--cwd <dir>] [-- <extra args>]
-#   tier-dispatch.sh web-guidance <search|retrieve|scan> [args...]
+#   tier-dispatch.sh web-guidance <search|retrieve|list|legacy-scan> [args...]
 
 set -euo pipefail
 
@@ -40,12 +40,36 @@ usage() {
     cat <<'EOF' >&2
 Usage:
   tier-dispatch.sh validate-models
-  tier-dispatch.sh scout [--model <slug>] [--cwd <dir>] -- "<prompt>"
-  tier-dispatch.sh advisor --checkpoint <plan|rabbit-hole|diff> [--deep] [--cwd <dir>] -- "<context>"
+  tier-dispatch.sh scout [--model <slug>] [--cwd <dir>] [--timeout <sec>] -- "<prompt>"
+  tier-dispatch.sh advisor --checkpoint <plan|rabbit-hole|diff> [--deep] [--cwd <dir>] [--timeout <sec>] -- "<context>"
   tier-dispatch.sh openqodex-review [--cwd <dir>] [-- <extra args>]
-  tier-dispatch.sh web-guidance <search|retrieve|scan> [args...]
+  tier-dispatch.sh web-guidance <search|retrieve|list|legacy-scan> [args...]
 EOF
     exit 2
+}
+
+validate_timeout() {
+    local val="$1"
+    if [[ ! "$val" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Error: Invalid --timeout '$val' (expected positive integer seconds)" >&2
+        exit 2
+    fi
+}
+
+run_with_timeout() {
+    local timeout_s="$1"
+    shift
+    python3 -c '
+import subprocess, sys
+timeout_s = int(sys.argv[1])
+cmd = sys.argv[2:]
+try:
+    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, timeout=timeout_s)
+    sys.exit(proc.returncode)
+except subprocess.TimeoutExpired:
+    sys.stderr.write(f"Error: tier-dispatch timed out after {timeout_s}s\n")
+    sys.exit(124)
+' "$timeout_s" "$@"
 }
 
 [[ $# -ge 1 ]] || usage
@@ -71,19 +95,22 @@ case "$SUBCMD" in
         check_depth
         MODEL="$SCOUT_MODEL_ID"
         CWD="$(pwd)"
+        TIMEOUT_SEC=180
         while [[ $# -gt 0 ]]; do
             case "$1" in
                 --model) [[ $# -ge 2 ]] || usage; MODEL="$2"; shift 2 ;;
                 --cwd) [[ $# -ge 2 ]] || usage; CWD="$2"; shift 2 ;;
+                --timeout) [[ $# -ge 2 ]] || usage; TIMEOUT_SEC="$2"; shift 2 ;;
                 --) shift; break ;;
                 *) break ;;
             esac
         done
         validate_slug "$MODEL"
+        validate_timeout "$TIMEOUT_SEC"
         PROMPT="$*"
         [[ -n "$PROMPT" ]] || { echo "Error: scout requires a prompt." >&2; exit 2; }
         PREAMBLE="You are a read-only codebase scout (Tier 1A). Do NOT edit files or run destructive commands. Return a compact <45 line structured digest with exact file paths and line numbers."
-        HFY_TIER_DEPTH=1 HFY_TIER_ROLE="scout" "$CODEX_BIN" exec \
+        HFY_TIER_DEPTH=1 HFY_TIER_ROLE="scout" run_with_timeout "$TIMEOUT_SEC" "$CODEX_BIN" exec \
             --sandbox read-only \
             --ephemeral \
             -m "$MODEL" \
@@ -98,11 +125,13 @@ $PROMPT"
         CHECKPOINT=""
         DEEP=0
         CWD="$(pwd)"
+        TIMEOUT_SEC=180
         while [[ $# -gt 0 ]]; do
             case "$1" in
                 --checkpoint) [[ $# -ge 2 ]] || usage; CHECKPOINT="$2"; shift 2 ;;
                 --deep) DEEP=1; shift ;;
                 --cwd) [[ $# -ge 2 ]] || usage; CWD="$2"; shift 2 ;;
+                --timeout) [[ $# -ge 2 ]] || usage; TIMEOUT_SEC="$2"; shift 2 ;;
                 --) shift; break ;;
                 *) break ;;
             esac
@@ -111,6 +140,7 @@ $PROMPT"
             plan|rabbit-hole|diff) ;;
             *) echo "Error: --checkpoint must be plan, rabbit-hole, or diff." >&2; exit 2 ;;
         esac
+        validate_timeout "$TIMEOUT_SEC"
         CONTEXT="$*"
         [[ -n "$CONTEXT" ]] || { echo "Error: advisor requires context." >&2; exit 2; }
         MODEL="$ADVISOR_MODEL_ID"
@@ -125,10 +155,23 @@ $PROMPT"
 $CONTEXT"
 
         if [[ "$DEEP" -eq 1 && -n "${CROSS_VENDOR_ADVISOR_CMD:-}" ]]; then
-            # shellcheck disable=SC2086
-            (cd "$CWD" && HFY_TIER_DEPTH=1 HFY_TIER_ROLE="advisor" $CROSS_VENDOR_ADVISOR_CMD "$FULL_PROMPT")
+            (
+                cd "$CWD"
+                export HFY_TIER_DEPTH=1 HFY_TIER_ROLE="advisor"
+                python3 -c '
+import shlex, subprocess, sys
+timeout_s = int(sys.argv[1])
+cmd = [*shlex.split(sys.argv[2]), sys.argv[3]]
+try:
+    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, timeout=timeout_s)
+    sys.exit(proc.returncode)
+except subprocess.TimeoutExpired:
+    sys.stderr.write(f"Error: tier-dispatch timed out after {timeout_s}s\n")
+    sys.exit(124)
+' "$TIMEOUT_SEC" "$CROSS_VENDOR_ADVISOR_CMD" "$FULL_PROMPT"
+            )
         else
-            HFY_TIER_DEPTH=1 HFY_TIER_ROLE="advisor" "$CODEX_BIN" exec \
+            HFY_TIER_DEPTH=1 HFY_TIER_ROLE="advisor" run_with_timeout "$TIMEOUT_SEC" "$CODEX_BIN" exec \
                 --sandbox read-only \
                 --ephemeral \
                 -m "$MODEL" \
@@ -146,7 +189,15 @@ $CONTEXT"
                 *) break ;;
             esac
         done
-        (cd "$CWD" && npx -y "openqodex@0.12.0" review "$@")
+        OQ_BIN="${OPENQODEX_BIN:-}"
+        (
+            cd "$CWD"
+            if [[ -n "$OQ_BIN" ]]; then
+                exec "$OQ_BIN" review "$@"
+            else
+                exec npx -y "openqodex@0.12.0" review "$@"
+            fi
+        )
         ;;
 
     web-guidance)

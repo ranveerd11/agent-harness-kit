@@ -123,3 +123,31 @@ class TestKitIntegrity:
                 assert any(domain == d or domain.endswith("." + d) for d in ALLOWED_EMAIL_DOMAINS), (
                     f"Unexpected personal email '{email}' found in {rel}"
                 )
+
+    def test_pinned_versions_match_versions_lock(self):
+        if REPO_ROOT is None:
+            return
+        lock_vars: dict[str, str] = {}
+        for line in (REPO_ROOT / "versions.lock").read_text(encoding="utf-8").splitlines():
+            m = re.match(r'^([A-Z0-9_]+)="([^"]+)"$', line.strip())
+            if m:
+                lock_vars[m.group(1)] = m.group(2)
+
+        expected_pkgs = {
+            "openqodex": lock_vars["OPENQODEX_VERSION"],
+            "rea-agents": lock_vars["REA_AGENTS_VERSION"],
+            "context-mode": lock_vars["CONTEXT_MODE_VERSION"],
+        }
+        pkg_re = re.compile(r"\b(openqodex|rea-agents|context-mode)@([0-9]+\.[0-9]+\.[0-9]+)\b")
+
+        for root in (REPO_ROOT / "core", REPO_ROOT / "targets"):
+            for p in root.rglob("*"):
+                if not p.is_file() or p.suffix not in {".py", ".sh", ".md", ".json", ".ts"}:
+                    continue
+                rel = p.relative_to(REPO_ROOT).as_posix()
+                if rel == "core/scripts/tests/test_kit_integrity.py":
+                    continue
+                for pkg, ver in pkg_re.findall(p.read_text(encoding="utf-8", errors="ignore")):
+                    assert ver == expected_pkgs[pkg], (
+                        f"Version drift in {rel}: found {pkg}@{ver}, expected {pkg}@{expected_pkgs[pkg]} from versions.lock"
+                    )

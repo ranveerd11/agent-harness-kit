@@ -437,3 +437,30 @@ class TestNewTargetDispatchers:
         assert p_t3.returncode == 0, p_t3.stderr
         assert "claude mcp add" in p_t3.stdout
         assert "codex mcp add" in p_t3.stdout
+
+        # OPENQODEX_BIN override and --timeout validation on codex & opencode dispatchers
+        fake_oq = tmp_path / "fake_oq"
+        fake_oq.write_text("#!/usr/bin/env python3\nimport sys\nprint('OQ:' + ' '.join(sys.argv[1:]))\n", encoding="utf-8")
+        fake_oq.chmod(0o755)
+        for script_rel, base_env in [
+            ("targets/codex/tier-dispatch.sh", env_codex),
+            ("targets/opencode/tier-dispatch.sh", env_oc),
+        ]:
+            p_oq = subprocess.run(
+                ["bash", str(REPO_ROOT / script_rel), "openqodex-review", "--cwd", str(tmp_path), "--", "--agent"],
+                env={**base_env, "OPENQODEX_BIN": str(fake_oq)},
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            assert p_oq.returncode == 0, p_oq.stderr
+            assert "OQ:review --agent" in p_oq.stdout
+
+            p_bad_to = subprocess.run(
+                ["bash", str(REPO_ROOT / script_rel), "scout", "--timeout", "0", "--cwd", str(tmp_path), "--", "hi"],
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            assert p_bad_to.returncode == 2

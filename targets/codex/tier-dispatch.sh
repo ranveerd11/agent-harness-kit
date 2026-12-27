@@ -150,6 +150,10 @@ $CONTEXT"
         ;;
 
     web-guidance)
+        if [[ ! -f "$CODEX_HOME_DIR/scripts/modern-web-bridge.py" ]]; then
+            echo "Error: Optional modern-web-guidance bridge not installed. Install ~/.agents/skills/modern-web-guidance and re-run install.sh." >&2
+            exit 2
+        fi
         exec python3 "$CODEX_HOME_DIR/scripts/modern-web-bridge.py" "$@"
         ;;
 

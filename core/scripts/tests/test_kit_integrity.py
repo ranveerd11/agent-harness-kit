@@ -15,6 +15,7 @@ ABS_HOME_PATH_RE = re.compile(r"(?:/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 ALLOWED_EMAIL_DOMAINS = ("example.com", "example.org", "users.noreply.github.com", "anthropic.com")
 REFERRAL_URL_RE = re.compile(r"https?://[^\s)]+/r/[A-Za-z0-9_-]+")
+PERSONAL_WORKFLOW_RE = re.compile(r"\b(?:apply-review|01-candidate-profile\.md|03-writing-style\.md)\b")
 
 
 def _parse_frontmatter(md_path: Path) -> dict:
@@ -116,6 +117,7 @@ class TestKitIntegrity:
             assert "\u2014" not in text, f"Unicode em-dash found in {rel}"
             assert not ABS_HOME_PATH_RE.search(text), f"Hardcoded absolute home path found in {rel}"
             assert not REFERRAL_URL_RE.search(text), f"Referral/affiliate link found in {rel}"
+            assert not PERSONAL_WORKFLOW_RE.search(text), f"Personal workflow reference found in {rel}"
             for email in EMAIL_RE.findall(text):
                 domain = email.split("@", 1)[1].lower()
                 assert any(domain == d or domain.endswith("." + d) for d in ALLOWED_EMAIL_DOMAINS), (

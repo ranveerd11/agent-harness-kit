@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -195,10 +196,11 @@ class TestMultiTargetInstaller:
             return
         fake_home = tmp_path / "home"
         (fake_home / ".codex").mkdir(parents=True)
-        # Use a restricted PATH so host binaries aren't detected
+        # Use a restricted, platform-neutral PATH so host CLI binaries aren't detected
+        py_bin_dir = str(Path(sys.executable).resolve().parent)
         env = {
             "HOME": str(fake_home),
-            "PATH": "/usr/bin:/bin:/opt/homebrew/bin",
+            "PATH": os.pathsep.join([py_bin_dir, "/usr/bin", "/bin"]),
         }
         proc = subprocess.run(
             ["bash", str(REPO_ROOT / "install.sh"), "--target", "auto"],
@@ -255,6 +257,45 @@ class TestMultiTargetInstaller:
         assert not agy_link.exists()
         assert not oc_link.exists()
         assert (shared_skill / "SKILL.md").is_file()
+
+    def test_optional_skill_bridges_installed_only_when_skills_present(self, tmp_path):
+        if REPO_ROOT is None:
+            return
+        fake_home = tmp_path / "home"
+        fake_home.mkdir()
+        env = {**os.environ, "HOME": str(fake_home)}
+        env.pop("XDG_CONFIG_HOME", None)
+
+        # Without ~/.agents/skills/{hallmark,modern-web-guidance}, optional bridges are skipped
+        p1 = subprocess.run(
+            ["bash", str(REPO_ROOT / "install.sh"), "--target", "claude-code,antigravity"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        assert p1.returncode == 0, p1.stderr
+        assert not (fake_home / ".claude" / "scripts" / "modern-web-bridge.py").exists()
+        assert not (fake_home / ".claude" / "scripts" / "hallmark-claude-review.py").exists()
+        assert not (fake_home / ".gemini" / "config" / "scripts" / "hallmark-agy-review.py").exists()
+
+        # Adding optional user skills and re-running install.sh installs the bridges
+        for skill_name in ("hallmark", "modern-web-guidance"):
+            sdir = fake_home / ".agents" / "skills" / skill_name
+            sdir.mkdir(parents=True)
+            (sdir / "SKILL.md").write_text(f"---\nname: {skill_name}\ndescription: test\n---\n", encoding="utf-8")
+
+        p2 = subprocess.run(
+            ["bash", str(REPO_ROOT / "install.sh"), "--target", "claude-code,antigravity"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        assert p2.returncode == 0, p2.stderr
+        assert (fake_home / ".claude" / "scripts" / "modern-web-bridge.py").is_file()
+        assert (fake_home / ".claude" / "scripts" / "hallmark-claude-review.py").is_file()
+        assert (fake_home / ".gemini" / "config" / "scripts" / "hallmark-agy-review.py").is_file()
 
 
 class TestNewTargetDispatchers:

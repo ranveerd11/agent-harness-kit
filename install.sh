@@ -526,7 +526,8 @@ def install_common_core(sess: TargetSession, models_src: Path, include_skills: b
     sess.copy_file(repo / "core/scripts/global-harness-guard.py", root / "scripts/global-harness-guard.py", executable=True)
     sess.copy_file(repo / "core/scripts/post-tool-secret-scrubber.py", root / "scripts/post-tool-secret-scrubber.py", executable=True)
     sess.copy_file(repo / "core/scripts/openqodex-push-gate.py", root / "scripts/openqodex-push-gate.py", executable=True)
-    sess.copy_file(repo / "core/scripts/modern-web-bridge.py", root / "scripts/modern-web-bridge.py", executable=True)
+    if (home / ".agents" / "skills" / "modern-web-guidance").is_dir():
+        sess.copy_file(repo / "core/scripts/modern-web-bridge.py", root / "scripts/modern-web-bridge.py", executable=True)
     sess.sync_dir(repo / "core/scripts/tests", root / "scripts/tests")
     if include_skills:
         sess.sync_dir(repo / "core/skills", root / "skills")
@@ -544,7 +545,8 @@ def install_target(t: str) -> None:
         install_common_core(sess, repo / "core/harness/models.claude.env")
         sess.sync_dir(repo / "targets/claude-code/agents", root / "agents")
         sess.copy_file(repo / "targets/claude-code/tier-dispatch.sh", root / "scripts/tier-dispatch.sh", executable=True)
-        sess.copy_file(repo / "targets/claude-code/hallmark-claude-review.py", root / "scripts/hallmark-claude-review.py", executable=True)
+        if (home / ".agents" / "skills" / "hallmark").is_dir():
+            sess.copy_file(repo / "targets/claude-code/hallmark-claude-review.py", root / "scripts/hallmark-claude-review.py", executable=True)
         sess.copy_file(repo / "core/templates/CLAUDE.md.template", root / "templates/CLAUDE.md.template")
         merge_claude_settings(repo / "targets/claude-code/settings.base.json", root / "settings.json")
 
@@ -555,7 +557,8 @@ def install_target(t: str) -> None:
         sess.sync_dir(repo / "targets/antigravity/agents", root / "agents")
         sess.copy_file(repo / "targets/antigravity/tier-dispatch.sh", root / "scripts/tier-dispatch.sh", executable=True)
         sess.copy_file(repo / "targets/antigravity/openqodex-agy-review.py", root / "scripts/openqodex-agy-review.py", executable=True)
-        sess.copy_file(repo / "targets/antigravity/hallmark-agy-review.py", root / "scripts/hallmark-agy-review.py", executable=True)
+        if (home / ".agents" / "skills" / "hallmark").is_dir():
+            sess.copy_file(repo / "targets/antigravity/hallmark-agy-review.py", root / "scripts/hallmark-agy-review.py", executable=True)
         sess.copy_file(repo / "core/templates/GEMINI.md.template", root / "templates/GEMINI.md.template")
         hooks_dst = root / "hooks.json"
         if not dry_run and hooks_dst.is_file():

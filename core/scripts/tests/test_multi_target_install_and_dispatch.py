@@ -309,6 +309,48 @@ class TestMultiTargetInstaller:
         assert p_wg.returncode == 0, p_wg.stderr
         assert "web-guidance" in p_wg.stderr
 
+    def test_verify_machine_supports_auto_and_comma_targets(self, tmp_path):
+        if REPO_ROOT is None:
+            return
+        fake_home = tmp_path / "home"
+        fake_home.mkdir()
+        env = {**os.environ, "HOME": str(fake_home)}
+        env.pop("CODEX_HOME", None)
+        env.pop("XDG_CONFIG_HOME", None)
+        env.pop("T3CODE_HOME", None)
+
+        # Before any install, --target auto exits 1 cleanly
+        p_empty = subprocess.run(
+            ["bash", str(REPO_ROOT / "verify-machine.sh"), "--target", "auto", "--skip-live", "--skip-tests"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert p_empty.returncode == 1
+
+        # Install codex and opencode, then verify --target auto detects and probes both
+        p_inst = subprocess.run(
+            ["bash", str(REPO_ROOT / "install.sh"), "--target", "codex,opencode"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        assert p_inst.returncode == 0, p_inst.stderr
+
+        p_auto = subprocess.run(
+            ["bash", str(REPO_ROOT / "verify-machine.sh"), "--target", "auto", "--skip-live", "--skip-tests"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert p_auto.returncode == 0, p_auto.stderr
+        assert "Fail-closed probe PASSED for codex." in p_auto.stdout
+        assert "Fail-closed probe PASSED for opencode." in p_auto.stdout
+        assert "ALL CHECKS PASSED for target(s): codex opencode" in p_auto.stdout
+
 
 class TestNewTargetDispatchers:
     def test_codex_and_opencode_dispatchers_and_t3code_bridge(self, tmp_path):

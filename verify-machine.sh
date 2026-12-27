@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Deterministic Machine Verification & Doctor Script
-# Usage: ./verify-machine.sh --target claude-code|antigravity|codex|opencode|t3code|all [--skip-live]
+# Usage: ./verify-machine.sh --target claude-code|antigravity|codex|opencode|t3code|both|all|auto [--skip-live] [--skip-tests]
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET="claude-code"
+TARGET="auto"
 SKIP_LIVE=0
+SKIP_TESTS=0
 
 # shellcheck source=/dev/null
 source "$REPO_ROOT/versions.lock"
@@ -22,8 +23,12 @@ while [[ $# -gt 0 ]]; do
             SKIP_LIVE=1
             shift
             ;;
+        --skip-tests)
+            SKIP_TESTS=1
+            shift
+            ;;
         -h|--help)
-            echo "Usage: $0 --target claude-code|antigravity|codex|opencode|t3code|all [--skip-live]" >&2
+            echo "Usage: $0 --target claude-code|antigravity|codex|opencode|t3code|both|all|auto [--skip-live] [--skip-tests]" >&2
             exit 0
             ;;
         *)
@@ -33,19 +38,61 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-case "$TARGET" in
-    claude-code|antigravity|codex|opencode|t3code|all) ;;
-    *)
-        echo "Error: Unsupported --target '$TARGET'" >&2
-        exit 2
-        ;;
-esac
+TARGETS="$(python3 - "$TARGET" <<'PY'
+import os
+import sys
+from pathlib import Path
 
-if [[ "$TARGET" == "all" ]]; then
-    TARGETS="claude-code antigravity codex opencode t3code"
-else
-    TARGETS="$TARGET"
-fi
+VALID = ("claude-code", "antigravity", "codex", "opencode", "t3code")
+home = Path.home().resolve()
+
+def target_root(t: str) -> Path:
+    if t == "claude-code":
+        return home / ".claude"
+    if t == "antigravity":
+        return home / ".gemini" / "config"
+    if t == "codex":
+        return Path(os.environ.get("CODEX_HOME") or (home / ".codex")).expanduser()
+    if t == "opencode":
+        xdg = os.environ.get("XDG_CONFIG_HOME") or str(home / ".config")
+        return Path(xdg).expanduser() / "opencode"
+    if t == "t3code":
+        return Path(os.environ.get("T3CODE_HOME") or (home / ".t3code")).expanduser()
+    raise ValueError(t)
+
+tokens = [tok.strip() for tok in sys.argv[1].split(",") if tok.strip()]
+if not tokens:
+    sys.stderr.write("Error: --target cannot be empty\n")
+    sys.exit(2)
+
+resolved: list[str] = []
+for tok in tokens:
+    if tok == "all":
+        for t in VALID:
+            if t not in resolved:
+                resolved.append(t)
+    elif tok == "both":
+        for t in ("claude-code", "antigravity"):
+            if t not in resolved:
+                resolved.append(t)
+    elif tok == "auto":
+        for t in VALID:
+            if (target_root(t) / ".harness-manifest.json").is_file() and t not in resolved:
+                resolved.append(t)
+    elif tok in VALID:
+        if tok not in resolved:
+            resolved.append(tok)
+    else:
+        sys.stderr.write(f"Error: Unsupported --target '{tok}'\n")
+        sys.exit(2)
+
+if not resolved:
+    sys.stderr.write("Error: No installed harnesses detected by '--target auto'. Run ./install.sh first.\n")
+    sys.exit(1)
+
+print(" ".join(resolved))
+PY
+)"
 
 echo "=== [1/4] Runtime Health ==="
 python3 -c "import ssl, sys; assert sys.version_info >= (3, 9); print('Python OK:', sys.version.split()[0], ssl.OPENSSL_VERSION)"
@@ -56,7 +103,9 @@ else
 fi
 
 echo "=== [2/4] Running Harness Pytest Suite ==="
-if python3 -c "import pytest, yaml" >/dev/null 2>&1; then
+if [[ "$SKIP_TESTS" -eq 1 ]]; then
+    echo "Skipped pytest suite (--skip-tests)."
+elif python3 -c "import pytest, yaml" >/dev/null 2>&1; then
     python3 -m pytest -v "$REPO_ROOT/core/scripts/tests"
 elif command -v uv >/dev/null 2>&1; then
     uv run --no-project --with pytest --with pyyaml pytest -v "$REPO_ROOT/core/scripts/tests"

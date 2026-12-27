@@ -20,7 +20,8 @@
 
 ### Antigravity CLI
 - Creates `~/.gemini/config/AGENTS.md` and symlinks `GEMINI.md -> AGENTS.md` (falls back to copy if symlinks are unsupported).
-- Includes headless review bridges (`openqodex-agy-review.py`, `hallmark-agy-review.py`).
+- Supports `--install-mcp` (merges pinned `openqodex` and `rea` entries into `mcp_config.json`).
+- Includes headless review bridges (`openqodex-agy-review.py`, and optional `hallmark-agy-review.py` when `~/.agents/skills/hallmark` is installed).
 
 ### OpenAI Codex CLI
 - Respects `$CODEX_HOME` if set (defaults to `~/.codex`).
@@ -29,6 +30,7 @@
 
 ### OpenCode
 - Respects `$XDG_CONFIG_HOME` if set (defaults to `~/.config/opencode`).
+- Supports `--install-mcp` (merges pinned `openqodex` and `rea` entries into `opencode.json`).
 - `plugins/global-harness-guard.ts` intercepts every `tool.execute.before` event and throws an `Error` if `global-harness-guard.py` denies or fails to execute.
 - `tier-dispatch.sh` runs scouts and advisors via `opencode run --model <provider/model>`.
 

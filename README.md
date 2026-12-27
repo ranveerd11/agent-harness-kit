@@ -34,7 +34,7 @@ cd ~/.agent-harness-kit
 ```
 
 Optional flags:
-- `--install-mcp`: Registers pinned `openqodex` and `rea` MCP servers (supports `claude-code` and `codex`).
+- `--install-mcp`: Registers pinned `openqodex` and `rea` MCP servers (supports `claude-code`, `antigravity`, `codex`, and `opencode`).
 - `--install-context-mode`: Runs `context-mode setup` and re-applies `settings.json` hook ordering (`claude-code`).
 - `--uninstall`: Cleanly removes manifest-managed files and managed config blocks while preserving your custom hooks, keys, and settings.
 

@@ -296,6 +296,18 @@ class TestMultiTargetInstaller:
         assert (fake_home / ".claude" / "scripts" / "modern-web-bridge.py").is_file()
         assert (fake_home / ".claude" / "scripts" / "hallmark-claude-review.py").is_file()
         assert (fake_home / ".gemini" / "config" / "scripts" / "hallmark-agy-review.py").is_file()
+        assert (fake_home / ".gemini" / "config" / "scripts" / "modern-web-bridge.py").is_file()
+
+        # Verify AGY tier-dispatch.sh web-guidance invokes modern-web-bridge.py
+        p_wg = subprocess.run(
+            ["bash", str(fake_home / ".gemini" / "config" / "scripts" / "tier-dispatch.sh"), "web-guidance", "--help"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert p_wg.returncode == 0, p_wg.stderr
+        assert "web-guidance" in p_wg.stderr
 
 
 class TestNewTargetDispatchers:

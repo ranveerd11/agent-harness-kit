@@ -51,7 +51,11 @@ if [[ "$ROLE" == "hallmark-review" ]]; then
 fi
 
 if [[ "$ROLE" == "web-guidance" ]]; then
-    exec python3 "$SCRIPT_DIR/modern-web-agy.py" "$@"
+    if [[ ! -f "$SCRIPT_DIR/modern-web-bridge.py" ]]; then
+        echo "Error: Optional modern-web-guidance bridge not installed. Install ~/.agents/skills/modern-web-guidance and re-run install.sh." >&2
+        exit 2
+    fi
+    exec python3 "$SCRIPT_DIR/modern-web-bridge.py" "$@"
 fi
 
 MODELS_ENV="${HFY_MODELS_ENV:-$HOME/.gemini/config/harness/models.env}"

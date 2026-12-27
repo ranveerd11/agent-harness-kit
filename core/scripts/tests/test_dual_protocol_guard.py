@@ -412,3 +412,67 @@ class TestMultiProtocolHarnessGuard:
                 monkeypatch,
             )
             assert _is_denied("agy", res_rm), f"Expected deny for rm ~/{rel}, got {res_rm}"
+
+    def test_direct_mcp_tools_enforced_on_claude_and_opencode(self, tmp_path, monkeypatch):
+        guard = load_guard()
+        pfile = tmp_path / "patterns.txt"
+        pfile.write_text("test_synthetic_vendor\n", encoding="utf-8")
+        monkeypatch.setenv("HFY_PATTERNS_FILE", str(pfile))
+        monkeypatch.delenv("HFY_TIER_ROLE", raising=False)
+        monkeypatch.delenv("HFY_ALLOW_HARNESS_EDIT", raising=False)
+
+        claude_blocked = [
+            ("mcp__context-mode__ctx_execute", {"language": "shell", "code": "git commit --no-verify -m x"}),
+            ("mcp__context-mode__ctx_execute", {"language": "python", "code": "open('.env').read()"}),
+            (
+                "mcp__context-mode__ctx_execute",
+                {"language": "python", "code": "open('~/.claude/settings.json', 'w').write('{}')"},
+            ),
+            ("mcp__context-mode__ctx_batch", {"commands": [{"label": "r", "command": "git reset --hard"}]}),
+            ("mcp__context-mode__ctx_batch", {"commands": [{"label": "missing-cmd"}]}),
+            ("mcp__custom__read_doc", {"path": "~/.ssh/id_rsa"}),
+        ]
+        for tool_name, tool_input in claude_blocked:
+            res = run_hook(
+                guard,
+                {"hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": tool_input},
+                monkeypatch,
+            )
+            assert _is_denied("claude", res), f"Expected Claude deny for {tool_name} {tool_input!r}, got {res}"
+
+        opencode_blocked = [
+            ("context-mode_ctx_execute", {"language": "shell", "code": "git push --force origin main"}),
+            ("context-mode_ctx_batch", {"commands": ["rm -rf /"]}),
+            ("mcp__custom__reader", {"file": ".env.production"}),
+        ]
+        for tool_name, args in opencode_blocked:
+            res = run_hook(
+                guard,
+                {"protocol": "opencode", "hook": "tool.execute.before", "tool": tool_name, "args": args},
+                monkeypatch,
+            )
+            assert _is_denied("opencode", res), f"Expected OpenCode deny for {tool_name} {args!r}, got {res}"
+
+        # Benign direct MCP calls remain allowed
+        res_ok_claude = run_hook(
+            guard,
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "mcp__context-mode__ctx_execute",
+                "tool_input": {"language": "shell", "code": "git status -sb"},
+            },
+            monkeypatch,
+        )
+        assert _is_allowed("claude", res_ok_claude)
+
+        res_ok_oc = run_hook(
+            guard,
+            {
+                "protocol": "opencode",
+                "hook": "tool.execute.before",
+                "tool": "context-mode_ctx_batch",
+                "args": {"commands": [{"label": "status", "command": "git status"}]},
+            },
+            monkeypatch,
+        )
+        assert _is_allowed("opencode", res_ok_oc)

@@ -949,9 +949,12 @@ def evaluate_command(
     return "allow", ""
 
 
-def check_mcp_tool_call(tool_args: dict, default_cwd: str | None = None) -> tuple[str, str]:
-    mcp_tool = str(tool_args.get("ToolName") or "")
-    mcp_args = tool_args.get("Arguments")
+DIRECT_MCP_CTX_EXEC_RE = re.compile(r"(?:^|[_-])ctx_execute$")
+DIRECT_MCP_CTX_BATCH_RE = re.compile(r"(?:^|[_-])ctx_batch$")
+DIRECT_MCP_TOOL_RE = re.compile(r"^(?:mcp__|.*(?:^|[_-])(?:ctx_execute|ctx_batch|ctx_index|ctx_search|ctx_stats)$)")
+
+
+def _inspect_mcp_payload(mcp_tool: str, mcp_args: object, default_cwd: str | None = None) -> tuple[str, str]:
     if not isinstance(mcp_args, dict):
         return "allow", ""
 
@@ -960,7 +963,7 @@ def check_mcp_tool_call(tool_args: dict, default_cwd: str | None = None) -> tupl
         if isinstance(val, str) and is_sensitive_secret_path(val, base_cwd=default_cwd):
             return "deny", f"MCP tool '{mcp_tool}' reading sensitive credential path '{val}' is blocked by global harness."
 
-    if mcp_tool == "ctx_execute":
+    if DIRECT_MCP_CTX_EXEC_RE.search(mcp_tool):
         code = mcp_args.get("code")
         lang = str(mcp_args.get("language") or "").strip().lower()
         if isinstance(code, str):
@@ -970,9 +973,11 @@ def check_mcp_tool_call(tool_args: dict, default_cwd: str | None = None) -> tupl
                     return dec, reason
             if contains_inline_secret_reference(code, base_cwd=default_cwd):
                 return "deny", "MCP ctx_execute code referencing sensitive credential path is blocked by global harness."
-            if contains_inline_protected_harness_mutation(code, base_cwd=default_cwd):
+            if os.environ.get("HFY_ALLOW_HARNESS_EDIT") != "1" and contains_inline_protected_harness_mutation(
+                code, base_cwd=default_cwd
+            ):
                 return "deny", "MCP ctx_execute code mutating protected harness file is blocked by global harness."
-    elif mcp_tool == "ctx_batch":
+    elif DIRECT_MCP_CTX_BATCH_RE.search(mcp_tool):
         commands = mcp_args.get("commands")
         if isinstance(commands, list):
             for cmd in commands:
@@ -984,6 +989,12 @@ def check_mcp_tool_call(tool_args: dict, default_cwd: str | None = None) -> tupl
                     return dec, reason
 
     return "allow", ""
+
+
+def check_mcp_tool_call(tool_args: dict, default_cwd: str | None = None) -> tuple[str, str]:
+    mcp_tool = str(tool_args.get("ToolName") or "")
+    mcp_args = tool_args.get("Arguments")
+    return _inspect_mcp_payload(mcp_tool, mcp_args, default_cwd=default_cwd)
 
 
 def is_protected_harness_target(file_path: str, base_cwd: str | None = None) -> bool:
@@ -1121,6 +1132,10 @@ def _run_main(cli_args: list[str]) -> int:
 
     if tc.tool_name == "call_mcp_tool":
         decision, reason = check_mcp_tool_call(tc.raw_args, default_cwd=default_cwd)
+        return emit(tc.protocol, decision, reason)
+
+    if DIRECT_MCP_TOOL_RE.match(tc.tool_name):
+        decision, reason = _inspect_mcp_payload(tc.tool_name, tc.raw_args, default_cwd=default_cwd)
         return emit(tc.protocol, decision, reason)
 
     if tc.tool_name not in SHELL_TOOL_NAMES:

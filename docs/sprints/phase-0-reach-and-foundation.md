@@ -1,6 +1,7 @@
 # Phase 0 Sprint: Reach, Parity & Policy Foundation
 
 - **Parent Strategy**: [Competitor Analysis & Product Strategy (Path C)](../competitor_analysis.md)
+- **Verified Protocol Reference**: [Verified Target Harness Protocol Matrix (Dec 28, 2026)](../harness-protocol-facts.md)
 - **Target Window**: Weeks 1-4
 - **Strategic Theme**: Multiply addressable surface area across modern IDE and control-plane harnesses, achieve cross-harness secret-scrubbing parity, remove installation friction, and introduce declarative user policy while preserving zero-dependency fail-closed invariants.
 - **Explicit Scope Decision (verified Dec 28, 2026)**: Skip Gemini CLI (obsolete; Antigravity CLI is its successor and is already a first-class stable target). Prioritize **Grok Build** (formerly Cursor, rebranded Nov 30, 2026; covering both Grok Build TUI `~/.grok/hooks/*.json` and Grok Build Desktop App `~/.cursor/hooks.json`), **GitHub Copilot**, and **graduating T3 Code (`pingdotgg/t3code`)** plus an extensible adapter contract for newer control surfaces.
@@ -25,21 +26,23 @@
   - Extend `core/templates/setup-project.sh` to sync project rules from `AGENTS.md` and document `/hooks-trust` / `--trust` onboarding for project hooks.
   - Add `--target grok-build` (with `--target cursor` alias for smooth migration) to `install.sh` and fail-closed probes to `verify-machine.sh`.
 - **GitHub Copilot Adapter (`targets/copilot/`)**:
-  - Normalize Copilot hook payloads in `core/scripts/global-harness-guard.py`.
-  - Generate `.github/hooks/` fail-closed hook config and sync `.github/copilot-instructions.md` from `AGENTS.md` in `setup-project.sh`.
-  - Add `--target copilot` to `install.sh` and `verify-machine.sh`.
+  - Normalize Copilot `preToolUse` JSON payloads (`toolName`, `toolArgs`, `sessionId`, `workingDirectory`) in `core/scripts/global-harness-guard.py`.
+  - Generate versioned (`"version": 1`) user-level (`${COPILOT_HOME:-~/.copilot}/hooks/agent-harness-guard.json`) and repo-level (`.github/hooks/agent-harness-guard.json`) hook configs using platform-specific `"bash"` command keys and explicit `"failClosed": true` (overriding Copilot's fail-open default).
+  - Sync `.github/copilot-instructions.md` from `AGENTS.md` in `setup-project.sh`, and add `--target copilot` to `install.sh` and `verify-machine.sh`.
+- **OpenAI Codex CLI Native Hook Upgrade (`targets/codex/`)**:
+  - Upgrade `targets/codex/` from sandbox-only to native fail-closed `PreToolUse` enforcement via `${CODEX_HOME:-~/.codex}/hooks.json` (`exit 2` on block, `stderr` reason).
+  - Surface Codex's hash-based `/hooks` trust approval step during `install.sh` and check hook readiness in `verify-machine.sh`.
 - **T3 Code Graduation (`targets/t3code/` - Experimental -> Stable)**:
-  - Harden `targets/t3code/t3code-bridge.sh` with deterministic health checks across all underlying local CLIs (`claude`, `codex`, `opencode`, `agy`), automatic guard-drift detection, and structured JSON status output.
+  - Harden `targets/t3code/t3code-bridge.sh` with deterministic health checks across all underlying local CLIs (`claude`, `codex`, `opencode`, `agy`, `grok`), automatic guard-drift detection, on-demand MCP endpoint verification, and structured JSON status output.
   - Add end-to-end tests for T3 Code provisioning, uninstall, and bridge verification in `core/scripts/tests/`.
   - Document a clean Control-Plane Adapter Contract in `docs/harnesses.md` so newer emerging control surfaces (e.g., Conductor, Superset, Vibe Kanban) can plug into the same Tier-0 safety layer with minimal boilerplate.
 
 ### 0.2 Cross-Harness `PostToolUse` Secret Scrubber Parity
-- Generalize `core/scripts/post-tool-secret-scrubber.py` to support multiple harness output-redaction protocols while strictly maintaining its **fail-open** invariant (exit 0 on malformed JSON, >2 MiB payloads, or unexpected errors).
-- Wire the scrubber into:
-  - **Claude Code** (`PostToolUse` hook in `settings.base.json`)
-  - **OpenCode** (`tool.execute.after` in `targets/opencode/plugins/global-harness-guard.ts`)
-  - **Grok Build** (TUI `PostToolUse` + Desktop App `afterToolUse` / `afterShellExecution` where supported)
-  - **Antigravity CLI** (existing baseline)
+- Generalize `core/scripts/post-tool-secret-scrubber.py` with protocol-specific output adapters while strictly maintaining its **fail-open** invariant (exit 0 on malformed JSON, >2 MiB payloads, or unexpected errors):
+  - **Claude Code** (`PostToolUse` in `settings.base.json`): emits `{"updatedToolOutput": "<redacted>"}` (with legacy `updatedMCPToolOutput` compatibility).
+  - **Antigravity CLI** (`PostToolUse` in `hooks.json`): emits `{"overwriteResult": "<redacted>"}` (existing baseline).
+  - **Grok Build** (TUI `PostToolUse` / Desktop App `postToolUse` where output rewriting is supported).
+  - *(Verified runtime constraint: OpenCode's `tool.execute.after` ignores mutations to `output.output`, and Copilot's `postToolUse` is guidance/audit-only; those harnesses rely on `PreToolUse` secret-path/shell blocking and will use post-tool hooks for Phase 1 audit logging instead.)*
 - Expand redaction patterns to cover GCP/Azure service account JSON blocks, `.env` key-value dumps, and additional SaaS tokens while maintaining ReDoS-safe bounded regexes.
 
 ### 0.3 Frictionless Packaging & AAIF Distribution

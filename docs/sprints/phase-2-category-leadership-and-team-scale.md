@@ -11,7 +11,7 @@
 
 1. Pair Tier-0 intent hooks with **OS-level filesystem and network sandboxing** (`--with-sandbox`) for true defense-in-depth.
 2. Eliminate fail-closed developer friction via **time-boxed short-code `allow-once` break-glass approvals** and **working-tree undo snapshots**.
-3. Unlock team-wide rollout across heterogeneous agent stacks (Cursor + Claude Code + Antigravity + Codex + OpenCode + T3 Code) with **centralized policy sync and CI drift checks**.
+3. Unlock team-wide rollout across heterogeneous agent stacks (Grok Build + Claude Code + Antigravity + Codex + OpenCode + T3 Code) with **centralized policy sync and CI drift checks**.
 4. Drive broad community adoption by launching the **live `site/` interactive playground** and a **reproducible 50-case adversarial guardrail benchmark**.
 
 ---

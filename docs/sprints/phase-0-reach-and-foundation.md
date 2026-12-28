@@ -3,13 +3,13 @@
 - **Parent Strategy**: [Competitor Analysis & Product Strategy (Path C)](../competitor_analysis.md)
 - **Target Window**: Weeks 1-4
 - **Strategic Theme**: Multiply addressable surface area across modern IDE and control-plane harnesses, achieve cross-harness secret-scrubbing parity, remove installation friction, and introduce declarative user policy while preserving zero-dependency fail-closed invariants.
-- **Explicit Scope Decision**: Skip Gemini CLI (obsolete; Antigravity CLI is its successor and is already a first-class stable target). Prioritize **Cursor**, **GitHub Copilot**, and **graduating T3 Code (`pingdotgg/t3code`)** plus an extensible adapter contract for newer control surfaces.
+- **Explicit Scope Decision (verified Dec 28, 2026)**: Skip Gemini CLI (obsolete; Antigravity CLI is its successor and is already a first-class stable target). Prioritize **Grok Build** (formerly Cursor, rebranded Nov 30, 2026; covering both Grok Build TUI `~/.grok/hooks/*.json` and Grok Build Desktop App `~/.cursor/hooks.json`), **GitHub Copilot**, and **graduating T3 Code (`pingdotgg/t3code`)** plus an extensible adapter contract for newer control surfaces.
 
 ---
 
 ## Sprint Goals
 
-1. Expand first-class, fail-closed harness support to **Cursor** and **GitHub Copilot**, and graduate **T3 Code** from experimental to stable.
+1. Expand first-class, fail-closed harness support to **Grok Build** (TUI + Desktop App) and **GitHub Copilot**, and graduate **T3 Code** from experimental to stable.
 2. Bring `PostToolUse` secret redaction to parity across all hook-capable targets (not only Antigravity).
 3. Reduce time-to-first-value from ~2 minutes (`git clone` + `./install.sh`) to ~10 seconds (`uvx` / `pipx` / `brew` + `skills.sh`).
 4. Decouple user/team rules from Python source code via a declarative `policy.yaml` with monotonic security guarantees, and block pipe-to-shell execution vectors out of the box.
@@ -19,11 +19,11 @@
 ## Workstreams & Deliverables
 
 ### 0.1 Surface Expansion & Modern Harness Leadership
-- **Cursor Adapter (`targets/cursor/`)**:
-  - Normalize Cursor `preToolUse` and `beforeShellExecution` stdio JSON payloads in `core/scripts/global-harness-guard.py`.
-  - Generate and merge `.cursor/hooks.json` with native `"failClosed": true` pointing to `global-harness-guard.py`.
-  - Extend `core/templates/setup-project.sh` to generate/symlink `.cursor/rules/` from `AGENTS.md` while preserving Cursor frontmatter.
-  - Add `--target cursor` to `install.sh` and fail-closed probes to `verify-machine.sh`.
+- **Grok Build Adapter (`targets/grok-build/`, formerly Cursor)**:
+  - Normalize both Grok Build **TUI** (`PreToolUse`, PascalCase) and **Desktop App / Agents Window** (`preToolUse`, `beforeShellExecution`, camelCase) stdio JSON payloads in `core/scripts/global-harness-guard.py`.
+  - Generate and merge both `~/.grok/hooks/agent-harness-guard.json` (TUI) and `~/.cursor/hooks.json` (Desktop App legacy path preserved post-rebrand) with explicit `"failClosed": true` (overriding Grok Build's fail-open default) and explicit `timeout` override.
+  - Extend `core/templates/setup-project.sh` to sync project rules from `AGENTS.md` and document `/hooks-trust` / `--trust` onboarding for project hooks.
+  - Add `--target grok-build` (with `--target cursor` alias for smooth migration) to `install.sh` and fail-closed probes to `verify-machine.sh`.
 - **GitHub Copilot Adapter (`targets/copilot/`)**:
   - Normalize Copilot hook payloads in `core/scripts/global-harness-guard.py`.
   - Generate `.github/hooks/` fail-closed hook config and sync `.github/copilot-instructions.md` from `AGENTS.md` in `setup-project.sh`.
@@ -38,7 +38,7 @@
 - Wire the scrubber into:
   - **Claude Code** (`PostToolUse` hook in `settings.base.json`)
   - **OpenCode** (`tool.execute.after` in `targets/opencode/plugins/global-harness-guard.ts`)
-  - **Cursor** (`afterToolUse` / `afterShellExecution` where supported)
+  - **Grok Build** (TUI `PostToolUse` + Desktop App `afterToolUse` / `afterShellExecution` where supported)
   - **Antigravity CLI** (existing baseline)
 - Expand redaction patterns to cover GCP/Azure service account JSON blocks, `.env` key-value dumps, and additional SaaS tokens while maintaining ReDoS-safe bounded regexes.
 
@@ -64,8 +64,8 @@
 ## Verification & Definition of Done
 
 - [ ] `make check` passes on both `ubuntu-latest` and `macos-latest` in GitHub Actions CI.
-- [ ] `verify-machine.sh --target auto --skip-live` executes fail-closed probes for Claude Code, Antigravity, Codex, OpenCode, T3 Code, Cursor, and Copilot.
-- [ ] Unit tests cover: Cursor & Copilot protocol normalization, T3 Code stable bridge checks, cross-harness secret scrubber outputs, pipe-to-shell bypass variants, and monotonic repo-local policy enforcement (confirming a repo cannot disable global rules).
+- [ ] `verify-machine.sh --target auto --skip-live` executes fail-closed probes for Claude Code, Antigravity, Codex, OpenCode, T3 Code, Grok Build, and Copilot.
+- [ ] Unit tests cover: Grok Build (TUI + Desktop App) & Copilot protocol normalization, T3 Code stable bridge checks, cross-harness secret scrubber outputs, pipe-to-shell bypass variants, and monotonic repo-local policy enforcement (confirming a repo cannot disable global rules).
 - [ ] `uvx` / `pipx` local install and `--uninstall` round-trip cleanly with zero leftover files.
 - [ ] `docs/harnesses.md` and `README.md` updated with new targets and one-command install instructions.
 

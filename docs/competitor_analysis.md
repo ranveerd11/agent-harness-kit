@@ -1,9 +1,12 @@
 # Competitor Analysis, Market Demand & Product Strategy: `agent-harness-kit`
 
 > **Adopted Strategic Direction (Path C)**: **The Vendor-Neutral Outer Harness & Fail-Closed Security Control Plane**.
-> One fail-closed security core, one anti-context-rot 4-tier workflow, and one verifiable audit trail across every coding agent you use (Claude Code, Antigravity CLI, Cursor, OpenAI Codex CLI, OpenCode, T3 Code, and GitHub Copilot).
+> One fail-closed security core, one anti-context-rot 4-tier workflow, and one verifiable audit trail across every coding agent you use (Claude Code, Antigravity CLI, Grok Build, OpenAI Codex CLI, OpenCode, T3 Code, and GitHub Copilot).
 >
-> *Scope note*: Gemini CLI is intentionally skipped as obsolete (Antigravity CLI is its successor and is already a first-class stable target). Surface expansion prioritizes **Cursor**, **GitHub Copilot**, and **graduating newer trendy harnesses and control surfaces like T3 Code (`pingdotgg/t3code`)**.
+> *Scope note (verified Dec 28, 2026)*:
+> - **Grok Build (formerly Cursor)**: Following SpaceXSI's acquisition of Anysphere (Aug 2026) and official rebrand on **November 30, 2026**, Cursor is now **Grok Build** (shipping as the Grok Build Desktop App / rewritten Agents Window + Grok Build TUI). Both surfaces default to **fail-open** hooks unless `"failClosed": true` is explicitly configured (`~/.grok/hooks/*.json` for TUI `PreToolUse` and `~/.cursor/hooks.json` for Desktop App `beforeShellExecution`), making `agent-harness-kit`'s fail-closed adapter immediately high-value.
+> - **Gemini CLI**: Intentionally skipped as obsolete (Antigravity CLI is its successor and is already a first-class stable target).
+> - **Trendy Control Surfaces**: Prioritize graduating **T3 Code (`pingdotgg/t3code`)** from experimental to first-class stable alongside Grok Build and GitHub Copilot.
 
 ---
 
@@ -18,7 +21,7 @@ Today, `agent-harness-kit` already possesses genuinely differentiated engineerin
 - A **manifest-tracked, atomic, zero-churn installer** (`install.sh`), automated machine verification (`verify-machine.sh`), and an **interactive web playground** (`site/`).
 
 Four gaps currently cap adoption and define our Phase 0-2 roadmap:
-1. **Missing key IDE/control-plane surfaces**: No native adapters yet for **Cursor** (`.cursor/hooks.json`) or **GitHub Copilot** (`.github/hooks/*.json`), and **T3 Code** is still marked experimental.
+1. **Missing key IDE/control-plane surfaces**: No native adapters yet for **Grok Build** (`~/.grok/hooks/*.json` TUI + `~/.cursor/hooks.json` Desktop App) or **GitHub Copilot** (`.github/hooks/*.json`), and **T3 Code** is still marked experimental.
 2. **Code-bound policy & limited domain coverage**: Competitors like `destructive_command_guard` (DCG) ship 50+ modular security packs (Kubernetes, Terraform, Docker, SQL, cloud CLIs) and short-code allow-once overrides, while `provenrail` offers working-tree undo (`pr undo`), offline repo threat scanning (`pr scan`), and hash-chained audit receipts.
 3. **Distribution & onboarding friction**: `git clone` + `./install.sh` loses to one-command package managers (`brew`, `uvx`, `pipx`) and `skills.sh` / AAIF skill registries.
 4. **Unfinished parity across harnesses**: The `PostToolUse` secret scrubber (`core/scripts/post-tool-secret-scrubber.py`) is currently Antigravity-only, and there is no Tier-0 runaway-loop / token-budget circuit breaker yet.
@@ -29,7 +32,7 @@ Four gaps currently cap adoption and define our Phase 0-2 roadmap:
 
 ### 2.1 The "Harness Engineering" Paradigm Shift
 In 2026, **Harness Engineering** became a defining discipline in AI-assisted software engineering (popularized by OpenAI's agent-first 1M+ LOC / ~1,500 PR Codex milestone, Anthropic's planner-generator-evaluator architectures, and Thoughtworks / Martin Fowler's framing of **inner harnesses** vs. **outer harnesses**).
-- **Inner harness**: Shipped natively by model/IDE vendors (Claude Code, Antigravity CLI, Codex CLI, Cursor, OpenCode).
+- **Inner harness**: Shipped natively by model/IDE vendors (Claude Code, Antigravity CLI, Codex CLI, Grok Build, OpenCode).
 - **Outer harness**: Custom guardrails, guides (`AGENTS.md`), deterministic sensors (linters, security gates, AST graphs), and verification loops layered *around* one or more inner harnesses by developers and engineering orgs.
 - **Core rule of the era**: When an agent repeats a mistake, teams no longer write a longer prompt - they **upgrade the harness** so the failure mode becomes structurally impossible.
 
@@ -45,7 +48,7 @@ Standards fragmentation is consolidating under the **Linux Foundation's Agentic 
 |---|---|---|
 | **1. Runaway Tokenomics ("The Harness Tax")** | Iterative agent loops replay growing transcripts every turn. Benchmarks show the same model can cost **up to 5x more** depending on the harness. Individual dev bills frequently hit **$200-$2,000/month**, with stuck retry loops burning budgets silently. | **Partial**: Tier-0 (0-token) + Tier-1A (<45-line digests) + `context-mode` reduce burn, but there is no active loop/budget circuit breaker yet. |
 | **2. Context Rot** | Even with 1M-token windows, long sessions suffer attention dilution, ignored early constraints, and architectural drift. | **Strong**: Fresh-context Tier-1B reviewers and zero-transcript Tier-3 advisor checkpoints (`plan`, `rabbit-hole`, `diff`) directly solve this. |
-| **3. Multi-Harness Fragmentation** | Teams mix Cursor (IDE), Claude Code / Antigravity / Codex / OpenCode (terminal), T3 Code (control surface), and Copilot (PR/CI). Configs, rules, MCPs, and safety hooks drift constantly. | **Strong foundation, incomplete coverage**: Covers 5 harnesses, but lacks Cursor and Copilot, and T3 Code needs graduation from experimental. |
+| **3. Multi-Harness Fragmentation** | Teams mix Grok Build (Desktop App + TUI), Claude Code / Antigravity / Codex / OpenCode (terminal), T3 Code (control surface), and Copilot (PR/CI). Configs, rules, MCPs, and safety hooks drift constantly. | **Strong foundation, incomplete coverage**: Covers 5 harnesses, but lacks Grok Build and Copilot, and T3 Code needs graduation from experimental. |
 | **4. Excessive Agency & Security Incidents** | Real-world incidents (wiped databases, secret exfiltration via indirect prompt injection in READMEs/issues, Shadow MCP servers, malicious repo hooks) have pushed CISOs to mandate deterministic DevSecOps controls. | **Very Strong**: Fail-closed `PreToolUse` + parser-evasion defense + secret-path blocking + harness self-protection + RBAC. |
 | **5. Team Sync & Enterprise Auditability** | "It worked on my agent" silos, PR reviewer fatigue, and SOC 2 compliance gaps (most orgs deploy agents without runtime audit logs or policy-as-code). | **Weak**: Built primarily as a solo/power-user machine kit; lacks centralized team policies and verifiable audit logs. |
 
@@ -69,7 +72,7 @@ The market splits into **five distinct segments**:
 
 ### Segment C: Native OS Sandboxes & Platform Hooks
 - **Anthropic `@anthropic-ai/sandbox-runtime` (`srt`)**: OS-level sandboxing (`sandbox-exec` / `bubblewrap`) + proxy network filtering without heavy containers.
-- **Native IDE/CLI Hooks**: Cursor (`.cursor/hooks.json` with native `failClosed: true` and `beforeShellExecution`), GitHub Copilot (`.github/hooks/*.json`), OpenAI Codex (`sandbox_mode`), OpenCode plugins, Antigravity hooks.
+- **Native IDE/CLI Hooks**: Grok Build (`~/.grok/hooks/*.json` TUI `PreToolUse` and `~/.cursor/hooks.json` Desktop App `beforeShellExecution`, both fail-open by default unless `"failClosed": true`), GitHub Copilot (`.github/hooks/*.json`), OpenAI Codex (`sandbox_mode`), OpenCode plugins, Antigravity hooks.
 - **Insight**: OS sandboxes and deterministic intent hooks are complementary. An OS sandbox still permits `git push --force`, `git reset --hard`, `terraform destroy`, or committing secrets inside the workspace.
 
 ### Segment D: Cross-Agent Config & Rule Sync Utilities
@@ -97,7 +100,7 @@ The market splits into **five distinct segments**:
 | **Untrusted Repo / Injection Scan** | Planned (P1) | Partial | No | No | **Yes (`pr scan`)** | No | Partial |
 | **4-Tier Model / Cross-Vendor Dispatch** | **Yes** | Partial | Single-vendor | No | No | No | No |
 | **Declarative User Policy (`YAML`)** | Planned (P0) | JSON | Markdown | TOML/Packs | YAML | TOML/JSON | JSON |
-| **Cursor / Copilot / T3 Code Support** | **Expanding (P0)** | Cursor/Codex/OC | Multi | Multi | Multi | All 10+ | Claude only |
+| **Grok Build / Copilot / T3 Code Support** | **Expanding (P0)** | Grok Build/Codex/OC | Multi | Multi | Multi | All 10+ | Claude only |
 | **Zero-Dependency Local Runtime** | **Yes (Py3.9+/Bash)** | Node/Mixed | Skills | Binary (Rust) | Python | Node/TS | Mixed |
 | **One-Command Pkg Mgr (`brew`/`uvx`)** | Planned (P0) | Yes | Plugin | **Yes** | **Yes** | **Yes** | Plugin |
 | **Interactive Web Playground / Lab** | **Yes (`site/`)** | No | No | No | No | No | No |
@@ -112,7 +115,7 @@ We are executing **Path C: The Vendor-Neutral Outer Harness & Fail-Closed Securi
 
 ### Execution Sprints (Detailed Sources of Truth)
 - **Phase 0 (Weeks 1-4)**: [Phase 0 Sprint - Reach, Parity & Policy Foundation](sprints/phase-0-reach-and-foundation.md)
-  - Cursor & GitHub Copilot adapters + T3 Code graduation from experimental to stable (skipping obsolete Gemini CLI).
+  - Grok Build (TUI + Desktop App) & GitHub Copilot adapters + T3 Code graduation from experimental to stable (skipping obsolete Gemini CLI).
   - Cross-harness `PostToolUse` secret scrubber parity.
   - `uvx`/`pipx`/`brew` CLI distribution + AAIF `skills.sh` publishing.
   - Declarative `policy.yaml` (strictly monotonic repo overrides) + `curl | sh` blocking.

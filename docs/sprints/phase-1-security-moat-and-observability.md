@@ -47,7 +47,7 @@
 
 ### 1.4 Pre-Session Untrusted Repo & Supply-Chain Scanner (`harness-kit scan`)
 - Fast, offline, zero-dependency static security scanner to run before launching any coding agent in a newly cloned or external repository:
-  - **Rogue Hook Detection**: Flags executable commands in repo-local `.claude/settings.json`, `.cursor/hooks.json`, `.github/hooks/`, `.git/hooks/`, or `.vscode/tasks.json`.
+  - **Rogue Hook Detection**: Flags executable commands in repo-local `.claude/settings.json`, `.grok/hooks/*.json`, `.cursor/hooks.json`, `.github/hooks/`, `.git/hooks/`, or `.vscode/tasks.json`.
   - **Shadow MCP Detection**: Flags `.mcp.json` / MCP server configs pointing to unpinned `npx` packages, remote HTTP endpoints, or shell commands.
   - **Indirect Prompt-Injection Scan**: Detects hidden Unicode (zero-width spaces, BiDi override chars, tag characters), hidden HTML comments containing imperative instructions in `README.md`, `AGENTS.md`, `CLAUDE.md`, and issue templates.
   - **Install-Time Script Scan**: Flags suspicious `postinstall`/`preinstall` hooks in `package.json`, `setup.py`, and `Makefile`.
@@ -60,7 +60,7 @@
 - [ ] Adversarial test suite covers all 5 Domain Security Packs (positive blocks + benign false-positive checks + inline heredoc / wrapper evasion).
 - [ ] `harness-kit audit --verify-chain` passes under concurrent multi-subagent writes (file-locked atomic append) and detects simulated log tampering.
 - [ ] Circuit breaker unit tests verify deterministic halt on edit-churn and command-thrash scenarios, plus clean reset on progress.
-- [ ] `harness-kit scan` tested against synthetic malicious fixture repos (hidden BiDi Unicode, rogue `.cursor/hooks.json`, unpinned `.mcp.json`, malicious `postinstall`).
+- [ ] `harness-kit scan` tested against synthetic malicious fixture repos (hidden BiDi Unicode, rogue `.grok/hooks/` & `.cursor/hooks.json`, unpinned `.mcp.json`, malicious `postinstall`).
 - [ ] Guard p95 execution latency remains `<50ms` with all packs + audit logging + loop tracking enabled.
 
 ---

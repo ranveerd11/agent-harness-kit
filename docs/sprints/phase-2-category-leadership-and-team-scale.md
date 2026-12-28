@@ -29,6 +29,9 @@
   - Emit a deterministic 6-character challenge code bound to `(repo_root, exact_command_sha256, rule_id)` in the deny message.
   - Provide `harness-kit allow-once <code_hash> [--ttl 60s]` to mint a single-use, time-boxed local approval token stored with `0600` permissions.
   - On the next matching tool call, consume the token immediately, allow execution, and record an explicit `ALLOW_ONCE_OVERRIDE` entry in the SHA-256 hash-chained audit log.
+- **Anti-self-approval safeguards (mandatory)**:
+  - `global-harness-guard.py` unconditionally blocks any agent shell call invoking `harness-kit allow-once` (including wrapper/subshell variants) and adds the local approval token directory to the harness self-protection denylist so agents cannot mint or forge tokens directly.
+  - `harness-kit allow-once` requires an interactive human controlling terminal (`/dev/tty`) and refuses non-interactive or agent-spawned invocations.
 - Never allow `allow-once` to disable harness self-protection or leak secrets.
 
 ### 2.3 Lightweight Working-Tree Checkpoints & Rollback (`harness-kit undo`)
@@ -61,7 +64,7 @@
 ## Verification & Definition of Done
 
 - [ ] `--with-sandbox` verified on both macOS (`sandbox-exec` / `srt`) and Linux (`bubblewrap` / `srt`).
-- [ ] `allow-once` tests confirm exact command-hash binding, single-use consumption, TTL expiration, and audit-log recording.
+- [ ] `allow-once` tests confirm exact command-hash binding, single-use consumption, TTL expiration, anti-self-approval blocking (PreToolUse + token-store protection + interactive TTY requirement), and audit-log recording.
 - [ ] `harness-kit undo` tests confirm lossless restoration of tracked edits, deletions, and newly created untracked files without altering `git status` commit history.
 - [ ] `harness-kit sync` and the CI GitHub Action validated against a sample multi-harness org policy repository.
 - [ ] `site/` deployed live and 50-case adversarial benchmark reproducible via a single `make benchmark` command.

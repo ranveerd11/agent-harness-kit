@@ -1,0 +1,30 @@
+{
+  "name": "agent-harness-kit-site",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "extract": "node scripts/extract-data.mjs",
+    "hygiene": "node scripts/check-hygiene.mjs",
+    "dev": "npm run extract && vite",
+    "build": "npm run extract && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "npm run extract && vitest run",
+    "test:coverage": "npm run extract && vitest run --coverage",
+    "check": "npm run extract && npm run hygiene && tsc --noEmit && vitest run --coverage && vite build"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "@vitest/coverage-v8": "^3.1.2",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.2"
+  }
+}

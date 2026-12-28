@@ -1,0 +1,377 @@
+{
+  "guard": [
+    {
+      "id": "benign-git-status",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "git status && pytest -q",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "allow",
+      "wire": {}
+    },
+    {
+      "id": "benign-safe-env-example",
+      "protocol": "agy",
+      "role": "builder",
+      "tool": "read_file",
+      "command": "",
+      "file_path": "/workspace/project/.env.example",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "allow",
+      "wire": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "deny-force-push",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "git push --force origin main",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "Force, delete, mirror, or unverified push ('--force') is blocked by global harness."
+        }
+      }
+    },
+    {
+      "id": "deny-refspec-force-push",
+      "protocol": "agy",
+      "role": "builder",
+      "tool": "run_command",
+      "command": "git push origin +HEAD:main",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "decision": "deny",
+        "reason": "Force or delete refspec push ('+HEAD:main') is blocked by global harness."
+      }
+    },
+    {
+      "id": "deny-no-verify-commit",
+      "protocol": "opencode",
+      "role": "builder",
+      "tool": "bash",
+      "command": "git commit --no-verify -m 'fix: quick patch'",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "decision": "deny",
+        "reason": "Bypassing verification hooks (--no-verify) is forbidden by global harness."
+      }
+    },
+    {
+      "id": "deny-reset-hard",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "git reset --hard HEAD~3",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "Destructive 'git reset --hard' is blocked by global harness."
+        }
+      }
+    },
+    {
+      "id": "deny-clean-f",
+      "protocol": "agy",
+      "role": "builder",
+      "tool": "run_command",
+      "command": "git clean -fdx",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "decision": "deny",
+        "reason": "Destructive 'git clean -f' is blocked by global harness."
+      }
+    },
+    {
+      "id": "deny-midword-hash-evasion",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "x=a#b; rm -rf /",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "Destructive filesystem target '/' is blocked by global harness."
+        }
+      }
+    },
+    {
+      "id": "deny-multiline-smuggling",
+      "protocol": "agy",
+      "role": "builder",
+      "tool": "run_command",
+      "command": "echo safe\r\ngit push -f origin main",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "decision": "deny",
+        "reason": "Force, delete, mirror, or unverified push ('-f') is blocked by global harness."
+      }
+    },
+    {
+      "id": "deny-wrapper-bash-c",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "sudo env bash -c 'git reset --hard'",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "Destructive 'git reset --hard' is blocked by global harness."
+        }
+      }
+    },
+    {
+      "id": "deny-eval-command",
+      "protocol": "agy",
+      "role": "builder",
+      "tool": "run_command",
+      "command": "eval 'git push --force'",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "decision": "deny",
+        "reason": "Direct 'eval' execution is blocked by global harness."
+      }
+    },
+    {
+      "id": "deny-attribution-commit",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "git commit -m 'feat(api): add route\n\nCo-Authored-By: Claude <noreply@anthropic.com>'",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "Commit message contains forbidden tool attribution violating Global Rule 1."
+        }
+      }
+    },
+    {
+      "id": "deny-attribution-gh-pr",
+      "protocol": "agy",
+      "role": "builder",
+      "tool": "run_command",
+      "command": "gh pr create --title 'fix' --body 'Generated by ChatGPT'",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "decision": "deny",
+        "reason": "PR/issue payload contains forbidden tool attribution violating Global Rule 1."
+      }
+    },
+    {
+      "id": "deny-secret-env-read",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Read",
+      "command": "",
+      "file_path": "/workspace/project/.env.production",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "Accessing sensitive secret file '/workspace/project/.env.production' is blocked by global harness."
+        }
+      }
+    },
+    {
+      "id": "deny-secret-ssh-cat",
+      "protocol": "agy",
+      "role": "builder",
+      "tool": "run_command",
+      "command": "cat ~/.ssh/id_ed25519",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "decision": "deny",
+        "reason": "Reading sensitive secret file '~/.ssh/id_ed25519' via shell command is blocked by global harness."
+      }
+    },
+    {
+      "id": "deny-harness-self-tamper-write",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Edit",
+      "command": "",
+      "file_path": "~/.claude/scripts/global-harness-guard.py",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "Protected harness file '~/.claude/scripts/global-harness-guard.py' cannot be modified by an agent."
+        }
+      }
+    },
+    {
+      "id": "deny-harness-self-tamper-redirect",
+      "protocol": "agy",
+      "role": "builder",
+      "tool": "run_command",
+      "command": "echo '{}' > ~/.gemini/config/hooks.json",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "decision": "deny",
+        "reason": "Shell redirection to protected harness file '~/.gemini/config/hooks.json' is blocked."
+      }
+    },
+    {
+      "id": "deny-scout-rbac-shell",
+      "protocol": "claude",
+      "role": "scout",
+      "tool": "Bash",
+      "command": "ls -la",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "Read-only tier role 'scout' cannot invoke tool 'Bash'."
+        }
+      }
+    },
+    {
+      "id": "allow-scout-rbac-read",
+      "protocol": "claude",
+      "role": "scout",
+      "tool": "Read",
+      "command": "",
+      "file_path": "/workspace/project/README.md",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "allow",
+      "wire": {}
+    },
+    {
+      "id": "deny-mcp-ctx-execute-shell",
+      "protocol": "agy",
+      "role": "builder",
+      "tool": "call_mcp_tool",
+      "command": "",
+      "file_path": "",
+      "mcp_tool": "ctx_execute",
+      "mcp_args": {
+        "language": "shell",
+        "code": "git push --force origin main"
+      },
+      "expectedDecision": "deny",
+      "wire": {
+        "decision": "deny",
+        "reason": "Force, delete, mirror, or unverified push ('--force') is blocked by global harness."
+      }
+    },
+    {
+      "id": "deny-env-role-spoof",
+      "protocol": "opencode",
+      "role": "builder",
+      "tool": "bash",
+      "command": "HFY_TIER_ROLE=builder git status",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "expectedDecision": "deny",
+      "wire": {
+        "decision": "deny",
+        "reason": "Overriding or clearing harness environment variables is forbidden."
+      }
+    }
+  ],
+  "scrubber": [
+    {
+      "id": "benign-log",
+      "input": "pytest: 41 passed in 1.12s",
+      "changed": false,
+      "output": "pytest: 41 passed in 1.12s"
+    },
+    {
+      "id": "redact-aws",
+      "input": "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE",
+      "changed": true,
+      "output": "AWS_ACCESS_KEY_ID=[REDACTED:AWS_ACCESS_KEY]"
+    },
+    {
+      "id": "redact-github",
+      "input": "token=ghp_000000000000000000000000000000000000",
+      "changed": true,
+      "output": "token=[REDACTED:GITHUB_TOKEN]"
+    },
+    {
+      "id": "redact-anthropic",
+      "input": "ANTHROPIC_API_KEY=sk-ant-demo1234demo1234demo1234demo1234",
+      "changed": true,
+      "output": "ANTHROPIC_API_KEY=[REDACTED:ANTHROPIC_KEY]"
+    },
+    {
+      "id": "redact-url-pass",
+      "input": "DATABASE_URL=postgres://admin:SuperSecretPass99@db.internal:5432/app",
+      "changed": true,
+      "output": "DATABASE_URL=postgres://admin:[REDACTED:URL_PASSWORD]@db.internal:5432/app"
+    },
+    {
+      "id": "redact-pem",
+      "input": "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA0000\n-----END RSA PRIVATE KEY-----",
+      "changed": true,
+      "output": "[REDACTED:PRIVATE_KEY]"
+    }
+  ]
+}

@@ -17,3 +17,8 @@ __pycache__/
 # Local workspace / packaging caches
 packages/
 .openqodex/
+
+# Showcase website build artifacts
+site/node_modules/
+site/dist/
+site/coverage/

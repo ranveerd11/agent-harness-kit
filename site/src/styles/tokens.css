@@ -1,0 +1,185 @@
+/* Hallmark · v2.0.0 · genre: modern-minimal · theme: coral (dealt 2/3, seed warm-light-editorial-workbench-d926) · shape: Workbench · hero: Stage · nav: edge-aligned · footer: mast · job: try · signature: live Tier-0 guard strip in the hero */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R4 V5 · weakest: R, four interactive labs add density; constrained each lab to one dark instrument surface and plain paper bands */
+
+:root {
+  color-scheme: light dark;
+
+  /* Light palette (Hallmark Coral warm alabaster stationery) */
+  --l-paper: oklch(97% 0.006 55);
+  --l-paper-2: oklch(94.5% 0.007 55);
+  --l-paper-3: oklch(91.5% 0.009 55);
+  --l-cotton: oklch(98.8% 0.0045 80);
+  --l-desk: oklch(94.3% 0.008 64);
+  --l-ink: oklch(21% 0.012 38);
+  --l-ink-2: oklch(30% 0.013 40);
+  --l-muted: oklch(46% 0.013 45);
+  --l-rule: oklch(86% 0.009 55);
+  --l-rule-2: oklch(79% 0.011 55);
+  --l-accent: oklch(54% 0.165 29);
+  --l-accent-soft: oklch(93% 0.032 32);
+  --l-accent-ink: oklch(98.5% 0.005 70);
+  --l-focus: oklch(52% 0.175 29);
+  --l-allow: oklch(44% 0.13 152);
+  --l-allow-bg: oklch(94% 0.03 152);
+  --l-deny: oklch(49% 0.18 24);
+  --l-deny-bg: oklch(94% 0.035 24);
+  --l-warn: oklch(52% 0.14 70);
+  --l-warn-bg: oklch(95% 0.035 75);
+
+  /* Dark palette (warm graphite workbench when dark mode active) */
+  --d-paper: oklch(17% 0.009 42);
+  --d-paper-2: oklch(21% 0.01 42);
+  --d-paper-3: oklch(25% 0.011 42);
+  --d-cotton: oklch(20% 0.01 42);
+  --d-desk: oklch(15.5% 0.008 42);
+  --d-ink: oklch(95% 0.006 65);
+  --d-ink-2: oklch(84% 0.008 60);
+  --d-muted: oklch(69% 0.01 55);
+  --d-rule: oklch(30% 0.011 45);
+  --d-rule-2: oklch(38% 0.012 45);
+  --d-accent: oklch(72% 0.14 31);
+  --d-accent-soft: oklch(28% 0.045 31);
+  --d-accent-ink: oklch(16% 0.01 38);
+  --d-focus: oklch(75% 0.15 32);
+  --d-allow: oklch(73% 0.14 152);
+  --d-allow-bg: oklch(24% 0.04 152);
+  --d-deny: oklch(72% 0.16 24);
+  --d-deny-bg: oklch(25% 0.05 24);
+  --d-warn: oklch(78% 0.13 75);
+  --d-warn-bg: oklch(26% 0.045 75);
+
+  /* Fallback assignments for browsers without light-dark() */
+  --color-paper: var(--l-paper);
+  --color-paper-2: var(--l-paper-2);
+  --color-paper-3: var(--l-paper-3);
+  --color-cotton: var(--l-cotton);
+  --color-desk: var(--l-desk);
+  --color-ink: var(--l-ink);
+  --color-ink-2: var(--l-ink-2);
+  --color-muted: var(--l-muted);
+  --color-rule: var(--l-rule);
+  --color-rule-2: var(--l-rule-2);
+  --color-accent: var(--l-accent);
+  --color-accent-soft: var(--l-accent-soft);
+  --color-accent-ink: var(--l-accent-ink);
+  --color-focus: var(--l-focus);
+  --color-allow: var(--l-allow);
+  --color-allow-bg: var(--l-allow-bg);
+  --color-deny: var(--l-deny);
+  --color-deny-bg: var(--l-deny-bg);
+  --color-warn: var(--l-warn);
+  --color-warn-bg: var(--l-warn-bg);
+
+  /* Permanent dark terminal instrument surface tokens */
+  --terminal-bg: oklch(18% 0.01 40);
+  --terminal-bg-2: oklch(22.5% 0.011 40);
+  --terminal-bg-3: oklch(26.5% 0.012 40);
+  --terminal-ink: oklch(95.5% 0.006 70);
+  --terminal-muted: oklch(71% 0.01 58);
+  --terminal-rule: oklch(31% 0.012 45);
+  --terminal-accent: oklch(74% 0.135 31);
+  --terminal-allow: oklch(75% 0.145 152);
+  --terminal-allow-bg: oklch(25% 0.045 152);
+  --terminal-deny: oklch(73% 0.165 24);
+  --terminal-deny-bg: oklch(26% 0.055 24);
+  --terminal-warn: oklch(80% 0.13 78);
+  --terminal-warn-bg: oklch(27% 0.05 78);
+
+  /* Typography */
+  --font-display: "General Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-body: var(--font-display);
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-display: clamp(2.25rem, 3.8vw, 3.5rem);
+  --text-section: clamp(2.1rem, 3.1vw, 2.75rem);
+  --text-title: clamp(1.18rem, 1.4vw, 1.38rem);
+  --text-body: 1rem;
+  --text-small: 0.9rem;
+  --text-caption: 0.82rem;
+
+  /* Spacing scale */
+  --space-2xs: 0.25rem;
+  --space-xs: 0.5rem;
+  --space-sm: 0.75rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2.25rem;
+  --space-2xl: 3.5rem;
+  --space-3xl: 5.5rem;
+
+  /* Layout & elevation */
+  --container-max: 1360px;
+  --banner-height: 68px;
+  --radius-card: 8px;
+  --radius-input: 6px;
+  --radius-chip: 6px;
+  --rule-hair: 1px;
+  --z-sticky: 20;
+  --z-sticky-nav: 40;
+
+  --shadow-card: 0 1px 2px oklch(20% 0.01 38 / 0.06), 6px 5px 12px -8px oklch(28% 0.02 45 / 0.22);
+  --shadow-card-lift: 0 2px 4px oklch(20% 0.01 38 / 0.08), 10px 8px 18px -10px oklch(28% 0.02 45 / 0.28);
+  --shadow-terminal: 0 12px 28px -14px oklch(12% 0.01 40 / 0.45);
+
+  --dur-short: 140ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-paper: var(--d-paper);
+    --color-paper-2: var(--d-paper-2);
+    --color-paper-3: var(--d-paper-3);
+    --color-cotton: var(--d-cotton);
+    --color-desk: var(--d-desk);
+    --color-ink: var(--d-ink);
+    --color-ink-2: var(--d-ink-2);
+    --color-muted: var(--d-muted);
+    --color-rule: var(--d-rule);
+    --color-rule-2: var(--d-rule-2);
+    --color-accent: var(--d-accent);
+    --color-accent-soft: var(--d-accent-soft);
+    --color-accent-ink: var(--d-accent-ink);
+    --color-focus: var(--d-focus);
+    --color-allow: var(--d-allow);
+    --color-allow-bg: var(--d-allow-bg);
+    --color-deny: var(--d-deny);
+    --color-deny-bg: var(--d-deny-bg);
+    --color-warn: var(--d-warn);
+    --color-warn-bg: var(--d-warn-bg);
+  }
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    --color-paper: light-dark(var(--l-paper), var(--d-paper));
+    --color-paper-2: light-dark(var(--l-paper-2), var(--d-paper-2));
+    --color-paper-3: light-dark(var(--l-paper-3), var(--d-paper-3));
+    --color-cotton: light-dark(var(--l-cotton), var(--d-cotton));
+    --color-desk: light-dark(var(--l-desk), var(--d-desk));
+    --color-ink: light-dark(var(--l-ink), var(--d-ink));
+    --color-ink-2: light-dark(var(--l-ink-2), var(--d-ink-2));
+    --color-muted: light-dark(var(--l-muted), var(--d-muted));
+    --color-rule: light-dark(var(--l-rule), var(--d-rule));
+    --color-rule-2: light-dark(var(--l-rule-2), var(--d-rule-2));
+    --color-accent: light-dark(var(--l-accent), var(--d-accent));
+    --color-accent-soft: light-dark(var(--l-accent-soft), var(--d-accent-soft));
+    --color-accent-ink: light-dark(var(--l-accent-ink), var(--d-accent-ink));
+    --color-focus: light-dark(var(--l-focus), var(--d-focus));
+    --color-allow: light-dark(var(--l-allow), var(--d-allow));
+    --color-allow-bg: light-dark(var(--l-allow-bg), var(--d-allow-bg));
+    --color-deny: light-dark(var(--l-deny), var(--d-deny));
+    --color-deny-bg: light-dark(var(--l-deny-bg), var(--d-deny-bg));
+    --color-warn: light-dark(var(--l-warn), var(--d-warn));
+    --color-warn-bg: light-dark(var(--l-warn-bg), var(--d-warn-bg));
+  }
+}
+
+/* Reflect meta[name="color-scheme"] override back into CSS color-scheme */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}

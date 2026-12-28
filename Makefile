@@ -1,4 +1,4 @@
-.PHONY: test lint check verify-all
+.PHONY: test lint check verify-all site-dev site-build site-test site-check
 
 PYTHON ?= python3
 
@@ -30,3 +30,17 @@ lint:
 	fi
 
 check: lint test
+
+site-dev:
+	npm --prefix site run dev
+
+site-build:
+	npm --prefix site run build
+
+site-test:
+	$(PYTHON) site/scripts/generate-golden.py --check
+	npm --prefix site run test:coverage
+
+site-check:
+	$(PYTHON) site/scripts/generate-golden.py --check
+	npm --prefix site run check

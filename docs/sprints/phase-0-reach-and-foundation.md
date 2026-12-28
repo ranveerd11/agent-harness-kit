@@ -1,0 +1,79 @@
+# Phase 0 Sprint: Reach, Parity & Policy Foundation
+
+- **Parent Strategy**: [Competitor Analysis & Product Strategy (Path C)](../competitor_analysis.md)
+- **Target Window**: Weeks 1-4
+- **Strategic Theme**: Multiply addressable surface area across modern IDE and control-plane harnesses, achieve cross-harness secret-scrubbing parity, remove installation friction, and introduce declarative user policy while preserving zero-dependency fail-closed invariants.
+- **Explicit Scope Decision**: Skip Gemini CLI (obsolete; Antigravity CLI is its successor and is already a first-class stable target). Prioritize **Cursor**, **GitHub Copilot**, and **graduating T3 Code (`pingdotgg/t3code`)** plus an extensible adapter contract for newer control surfaces.
+
+---
+
+## Sprint Goals
+
+1. Expand first-class, fail-closed harness support to **Cursor** and **GitHub Copilot**, and graduate **T3 Code** from experimental to stable.
+2. Bring `PostToolUse` secret redaction to parity across all hook-capable targets (not only Antigravity).
+3. Reduce time-to-first-value from ~2 minutes (`git clone` + `./install.sh`) to ~10 seconds (`uvx` / `pipx` / `brew` + `skills.sh`).
+4. Decouple user/team rules from Python source code via a declarative `policy.yaml` with monotonic security guarantees, and block pipe-to-shell execution vectors out of the box.
+
+---
+
+## Workstreams & Deliverables
+
+### 0.1 Surface Expansion & Modern Harness Leadership
+- **Cursor Adapter (`targets/cursor/`)**:
+  - Normalize Cursor `preToolUse` and `beforeShellExecution` stdio JSON payloads in `core/scripts/global-harness-guard.py`.
+  - Generate and merge `.cursor/hooks.json` with native `"failClosed": true` pointing to `global-harness-guard.py`.
+  - Extend `core/templates/setup-project.sh` to generate/symlink `.cursor/rules/` from `AGENTS.md` while preserving Cursor frontmatter.
+  - Add `--target cursor` to `install.sh` and fail-closed probes to `verify-machine.sh`.
+- **GitHub Copilot Adapter (`targets/copilot/`)**:
+  - Normalize Copilot hook payloads in `core/scripts/global-harness-guard.py`.
+  - Generate `.github/hooks/` fail-closed hook config and sync `.github/copilot-instructions.md` from `AGENTS.md` in `setup-project.sh`.
+  - Add `--target copilot` to `install.sh` and `verify-machine.sh`.
+- **T3 Code Graduation (`targets/t3code/` - Experimental -> Stable)**:
+  - Harden `targets/t3code/t3code-bridge.sh` with deterministic health checks across all underlying local CLIs (`claude`, `codex`, `opencode`, `agy`), automatic guard-drift detection, and structured JSON status output.
+  - Add end-to-end tests for T3 Code provisioning, uninstall, and bridge verification in `core/scripts/tests/`.
+  - Document a clean Control-Plane Adapter Contract in `docs/harnesses.md` so newer emerging control surfaces (e.g., Conductor, Superset, Vibe Kanban) can plug into the same Tier-0 safety layer with minimal boilerplate.
+
+### 0.2 Cross-Harness `PostToolUse` Secret Scrubber Parity
+- Generalize `core/scripts/post-tool-secret-scrubber.py` to support multiple harness output-redaction protocols while strictly maintaining its **fail-open** invariant (exit 0 on malformed JSON, >2 MiB payloads, or unexpected errors).
+- Wire the scrubber into:
+  - **Claude Code** (`PostToolUse` hook in `settings.base.json`)
+  - **OpenCode** (`tool.execute.after` in `targets/opencode/plugins/global-harness-guard.ts`)
+  - **Cursor** (`afterToolUse` / `afterShellExecution` where supported)
+  - **Antigravity CLI** (existing baseline)
+- Expand redaction patterns to cover GCP/Azure service account JSON blocks, `.env` key-value dumps, and additional SaaS tokens while maintaining ReDoS-safe bounded regexes.
+
+### 0.3 Frictionless Packaging & AAIF Distribution
+- **Python CLI Entrypoint (`harness-kit`)**:
+  - Expose a thin stdlib CLI package in `pyproject.toml` (`harness-kit install`, `verify`, `doctor`, `init-repo`, `uninstall`) wrapping `install.sh`, `verify-machine.sh`, and `setup-project.sh`.
+  - Support zero-clone execution via `uvx agent-harness-kit` and `pipx install agent-harness-kit`.
+- **Homebrew Tap**:
+  - Create a release workflow and Homebrew formula (`brew install ranveerd11/tap/agent-harness-kit`).
+- **AAIF / `skills.sh` Packaging**:
+  - Verify `packages/fail-closed-agent-guard/SKILL.md` conforms strictly to the Linux Foundation AAIF `agentskills.io` spec and prepare it for `skills.sh` listing so users discover the full kit via `npx skills add`.
+
+### 0.4 Declarative Policy (`policy.yaml`) & Pipe-to-Shell Defense
+- **Declarative Policy Engine**:
+  - Add a zero-dependency policy loader (supporting JSON and a minimal safe subset of YAML/TOML, or stdlib `tomllib` on Python 3.11+ with JSON fallback on 3.9-3.10) reading `~/.config/agent-harness-kit/policy.yaml` (or `.toml`) and optional repo-local `.harness-policy.yaml`.
+  - Support severity tiers (`deny`, `ask`, `allow_safe_exceptions`) for custom command patterns, protected file globs, and allowed branch targets.
+  - **Security invariant (Monotonicity)**: Repo-local policy files may only *tighten* (add denies/protections) and can **never** weaken or disable global fail-closed protections, defeating malicious-repo policy-downgrade attacks.
+- **Pipe-to-Shell Blocking**:
+  - Detect and block remote-script execution pipelines (`curl ... | sh`, `curl ... | bash`, `wget -O- ... | zsh`, `base64 -d | sh`, process-substitution `bash <(curl ...)`) inside `global-harness-guard.py`'s POSIX preprocessor.
+
+---
+
+## Verification & Definition of Done
+
+- [ ] `make check` passes on both `ubuntu-latest` and `macos-latest` in GitHub Actions CI.
+- [ ] `verify-machine.sh --target auto --skip-live` executes fail-closed probes for Claude Code, Antigravity, Codex, OpenCode, T3 Code, Cursor, and Copilot.
+- [ ] Unit tests cover: Cursor & Copilot protocol normalization, T3 Code stable bridge checks, cross-harness secret scrubber outputs, pipe-to-shell bypass variants, and monotonic repo-local policy enforcement (confirming a repo cannot disable global rules).
+- [ ] `uvx` / `pipx` local install and `--uninstall` round-trip cleanly with zero leftover files.
+- [ ] `docs/harnesses.md` and `README.md` updated with new targets and one-command install instructions.
+
+---
+
+## Non-Goals (Deferred to Phase 1/2)
+
+- Modular 50-pack infra/DB/cloud rule libraries (Phase 1).
+- Hash-chained audit log and runaway-loop circuit breaker (Phase 1).
+- OS sandbox wrapping (`sandbox-runtime`) and `allow-once` break-glass tokens (Phase 2).
+- Gemini CLI support (intentionally skipped; superseded by Antigravity CLI).

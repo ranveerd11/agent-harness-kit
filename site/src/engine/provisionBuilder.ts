@@ -4,7 +4,14 @@
  */
 import { MODELS_BY_TARGET } from '../data/generatedRepoData';
 
-export type HarnessTarget = 'claude-code' | 'antigravity' | 'codex' | 'opencode' | 't3code';
+export type HarnessTarget =
+  | 'claude-code'
+  | 'antigravity'
+  | 'codex'
+  | 'opencode'
+  | 'grok-build'
+  | 'copilot'
+  | 't3code';
 export type CrossVendorPreset = 'none' | 'codex' | 'claude' | 'opencode';
 
 export interface InstallOptions {
@@ -42,6 +49,18 @@ export function buildInstallCommand(opts: InstallOptions): string {
   return parts.join(' ');
 }
 
+export function buildZeroCloneCommand(opts: InstallOptions): string {
+  const targetArg = opts.targets.length > 0 ? opts.targets.join(',') : 'auto';
+  const flags = ['--target', targetArg];
+  if (opts.dryRun) flags.push('--dry-run');
+  if (opts.installMcp) flags.push('--install-mcp');
+  if (opts.installContextMode) flags.push('--install-context-mode');
+  return [
+    `uvx agent-harness-kit install ${flags.join(' ')}`,
+    `uvx agent-harness-kit doctor --target ${targetArg}`,
+  ].join('\n');
+}
+
 export function buildVerifyCommand(opts: VerifyOptions): string {
   const targetArg = opts.targets.length > 0 ? opts.targets.join(',') : 'auto';
   const parts = ['./verify-machine.sh', '--target', targetArg];
@@ -56,7 +75,7 @@ export function buildSetupProjectCommand(
   dryRun: boolean
 ): string {
   const safePath = sanitizeShellValue(projectPath) ?? '/path/to/repo';
-  const parts = ['~/.claude/templates/setup-project.sh', '--target', target];
+  const parts = ['harness-kit', 'init-repo', '--target', target];
   if (dryRun) parts.push('--dry-run');
   parts.push(posixSingleQuote(safePath));
   return parts.join(' ');
@@ -70,7 +89,7 @@ const CROSS_VENDOR_CMDS: Record<CrossVendorPreset, string> = {
 };
 
 export function buildModelsEnvSnippet(
-  target: Exclude<HarnessTarget, 't3code'>,
+  target: 'claude-code' | 'antigravity' | 'codex' | 'opencode',
   crossVendor: CrossVendorPreset
 ): string {
   const defaults = MODELS_BY_TARGET[target] ?? {};

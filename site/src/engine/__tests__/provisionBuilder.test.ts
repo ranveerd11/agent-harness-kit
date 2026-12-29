@@ -4,6 +4,7 @@ import {
   buildModelsEnvSnippet,
   buildSetupProjectCommand,
   buildVerifyCommand,
+  buildZeroCloneCommand,
   sanitizeShellValue,
 } from '../provisionBuilder';
 
@@ -60,5 +61,14 @@ describe('provisionBuilder', () => {
 
     const verifySkip = buildVerifyCommand({ targets: [], skipLive: false, skipTests: true });
     expect(verifySkip).toBe('./verify-machine.sh --target auto --skip-tests');
+
+    const uvxCmd = buildZeroCloneCommand({
+      targets: ['grok-build', 'copilot'],
+      dryRun: true,
+      installMcp: false,
+      installContextMode: false,
+    });
+    expect(uvxCmd).toContain('uvx agent-harness-kit install --target grok-build,copilot --dry-run');
+    expect(uvxCmd).toContain('uvx agent-harness-kit doctor --target grok-build,copilot');
   });
 });

@@ -26,7 +26,7 @@ export function ArchitectureExplorer() {
     <section id="architecture" className="section">
       <div className="container">
         <div className="section__head">
-          <h2>4-tier execution across 5 harnesses</h2>
+          <h2>4-tier execution across 7 harnesses</h2>
           <p>
             One tested core under core/ powers thin adapters under targets/. Inspect each tier and
             target below.
@@ -93,7 +93,7 @@ export function ArchitectureExplorer() {
               aria-pressed={showParityTable}
               onClick={() => setShowParityTable((prev) => !prev)}
             >
-              {showParityTable ? 'Show adapter inspector' : 'Compare all 5 in parity matrix'}
+              {showParityTable ? 'Show adapter inspector' : 'Compare all 7 in parity matrix'}
             </button>
           </div>
 
@@ -179,7 +179,7 @@ export function ArchitectureExplorer() {
             >
               <table className="data-table">
                 <caption id={`${baseId}-parity-caption`}>
-                  5-harness protocol and parity matrix (from docs/harnesses.md)
+                  7-harness control-plane adapter matrix (from docs/harnesses.md)
                 </caption>
                 <thead>
                   <tr>

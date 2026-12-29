@@ -6,7 +6,12 @@ import {
   type GuardProtocol,
   type TierRole,
 } from '../engine/guardEngine';
-import { MAX_SCRUB_INPUT_CHARS, scrubToolOutput } from '../engine/scrubberEngine';
+import {
+  MAX_SCRUB_INPUT_CHARS,
+  scrubToolOutput,
+  type ScrubberProtocol,
+} from '../engine/scrubberEngine';
+import { REPO_STATS } from '../data/generatedRepoData';
 
 type LabMode = 'guard' | 'scrubber';
 
@@ -26,6 +31,7 @@ export function GuardScrubberLab() {
   const [activePresetId, setActivePresetId] = useState<string>(guardPresets[0].id);
 
   const [scrubInput, setScrubInput] = useState<string>(scrubberPresets[0].text);
+  const [scrubProtocol, setScrubProtocol] = useState<ScrubberProtocol>('claude');
   const [activeScrubPreset, setActiveScrubPreset] = useState<string>(scrubberPresets[0].id);
 
   const guardResult = useMemo(
@@ -42,7 +48,10 @@ export function GuardScrubberLab() {
     [protocol, role, toolName, commandInput, filePathInput, mcpTool, mcpArgs]
   );
 
-  const scrubResult = useMemo(() => scrubToolOutput(scrubInput), [scrubInput]);
+  const scrubResult = useMemo(
+    () => scrubToolOutput(scrubInput, scrubProtocol),
+    [scrubInput, scrubProtocol]
+  );
 
   const applyGuardPreset = (id: string) => {
     const preset = guardPresets.find((p) => p.id === id);
@@ -275,8 +284,24 @@ export function GuardScrubberLab() {
           ) : (
             <div role="tabpanel" aria-labelledby={`${baseId}-tab-scrubber`} className="lab-grid">
               <div>
+                <div style={{ marginBottom: 'var(--space-sm)' }}>
+                  <label htmlFor={`${baseId}-scrub-proto`} className="field-label">
+                    Target harness wire format
+                  </label>
+                  <select
+                    id={`${baseId}-scrub-proto`}
+                    className="instrument__select"
+                    value={scrubProtocol}
+                    onChange={(e) => setScrubProtocol(e.target.value as ScrubberProtocol)}
+                  >
+                    <option value="claude">claude-code (updatedToolOutput)</option>
+                    <option value="agy">antigravity (overwriteResult)</option>
+                    <option value="grok">grok-build (updatedToolOutput)</option>
+                  </select>
+                </div>
+
                 <label htmlFor={`${baseId}-scrub`} className="field-label">
-                  Simulated tool stdout (13 ReDoS-safe bounded patterns)
+                  Simulated tool stdout ({REPO_STATS.scrubberPatternCount} patterns, O(N) linear PEM)
                 </label>
                 <textarea
                   id={`${baseId}-scrub`}

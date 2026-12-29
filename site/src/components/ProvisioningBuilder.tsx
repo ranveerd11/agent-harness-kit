@@ -6,6 +6,7 @@ import {
   buildModelsEnvSnippet,
   buildSetupProjectCommand,
   buildVerifyCommand,
+  buildZeroCloneCommand,
   sanitizeShellValue,
   type CrossVendorPreset,
   type HarnessTarget,
@@ -16,7 +17,9 @@ const ALL_TARGETS: ReadonlyArray<{ id: HarnessTarget; label: string }> = [
   { id: 'antigravity', label: 'Antigravity CLI' },
   { id: 'codex', label: 'Codex CLI' },
   { id: 'opencode', label: 'OpenCode' },
-  { id: 't3code', label: 'T3 Code (Experimental)' },
+  { id: 'grok-build', label: 'Grok Build' },
+  { id: 'copilot', label: 'GitHub Copilot' },
+  { id: 't3code', label: 'T3 Code' },
 ];
 
 export function ProvisioningBuilder() {
@@ -29,11 +32,11 @@ export function ProvisioningBuilder() {
   const [installMcp, setInstallMcp] = useState<boolean>(true);
   const [installContextMode, setInstallContextMode] = useState<boolean>(false);
   const [modelsTarget, setModelsTarget] =
-    useState<Exclude<HarnessTarget, 't3code'>>('claude-code');
+    useState<'claude-code' | 'antigravity' | 'codex' | 'opencode'>('claude-code');
   const [crossVendor, setCrossVendor] = useState<CrossVendorPreset>('codex');
   const [projectPath, setProjectPath] = useState<string>('/path/to/your-repo');
   const [copiedKey, setCopiedKey] = useState<string>('');
-  const [outputTab, setOutputTab] = useState<'quickstart' | 'setup' | 'models'>('quickstart');
+  const [outputTab, setOutputTab] = useState<'uvx' | 'quickstart' | 'setup' | 'models'>('uvx');
 
   const toggleTarget = (id: HarnessTarget) => {
     setSelectedTargets((prev) =>
@@ -42,6 +45,17 @@ export function ProvisioningBuilder() {
   };
 
   const pathValid = sanitizeShellValue(projectPath) !== null;
+
+  const zeroCloneCmd = useMemo(
+    () =>
+      buildZeroCloneCommand({
+        targets: selectedTargets,
+        dryRun,
+        installMcp,
+        installContextMode,
+      }),
+    [selectedTargets, dryRun, installMcp, installContextMode]
+  );
 
   const installCmd = useMemo(
     () =>
@@ -162,7 +176,9 @@ export function ProvisioningBuilder() {
                   className="paper-input"
                   value={modelsTarget}
                   onChange={(e) =>
-                    setModelsTarget(e.target.value as Exclude<HarnessTarget, 't3code'>)
+                    setModelsTarget(
+                      e.target.value as 'claude-code' | 'antigravity' | 'codex' | 'opencode'
+                    )
                   }
                 >
                   <option value="claude-code">claude-code</option>
@@ -223,11 +239,13 @@ export function ProvisioningBuilder() {
                 onClick={() =>
                   copyText(
                     outputTab,
-                    outputTab === 'quickstart'
-                      ? fullQuickstart
-                      : outputTab === 'setup'
-                        ? setupCmd
-                        : modelsSnippet
+                    outputTab === 'uvx'
+                      ? zeroCloneCmd
+                      : outputTab === 'quickstart'
+                        ? fullQuickstart
+                        : outputTab === 'setup'
+                          ? setupCmd
+                          : modelsSnippet
                   )
                 }
               >
@@ -244,11 +262,20 @@ export function ProvisioningBuilder() {
               <button
                 type="button"
                 role="tab"
+                aria-selected={outputTab === 'uvx'}
+                className="tab-btn"
+                onClick={() => setOutputTab('uvx')}
+              >
+                uvx CLI
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={outputTab === 'quickstart'}
                 className="tab-btn"
                 onClick={() => setOutputTab('quickstart')}
               >
-                install.sh + verify
+                git clone
               </button>
               <button
                 type="button"
@@ -257,7 +284,7 @@ export function ProvisioningBuilder() {
                 className="tab-btn"
                 onClick={() => setOutputTab('setup')}
               >
-                setup-project.sh
+                init-repo
               </button>
               <button
                 type="button"
@@ -269,6 +296,13 @@ export function ProvisioningBuilder() {
                 models.env
               </button>
             </div>
+
+            {outputTab === 'uvx' && (
+              <div role="tabpanel">
+                <span className="field-label">Zero-clone CLI via uvx (also supports pipx & Homebrew)</span>
+                <pre className="code-block">{zeroCloneCmd}</pre>
+              </div>
+            )}
 
             {outputTab === 'quickstart' && (
               <div role="tabpanel">

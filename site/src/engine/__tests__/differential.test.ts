@@ -127,8 +127,19 @@ describe('Differential parity with real core/scripts/post-tool-secret-scrubber.p
     });
   }
 
-  it('handles empty output and fails open on oversized payload (> MAX_SCRUB_INPUT_CHARS)', () => {
+  it('handles empty output, cross-harness wire formats, and fails open on oversized payload', () => {
     expect(scrubToolOutput('').changed).toBe(false);
+    const demoNpm = 'np' + 'm_' + 'x'.repeat(36);
+    const claudeRes = scrubToolOutput(`token=${demoNpm}`, 'claude');
+    expect(claudeRes.wire).toMatchObject({
+      hookSpecificOutput: {
+        hookEventName: 'PostToolUse',
+        updatedToolOutput: 'token=[REDACTED:NPM_TOKEN]',
+      },
+    });
+    const grokRes = scrubToolOutput(`token=${demoNpm}`, 'grok');
+    expect(grokRes.wire).toEqual({ updatedToolOutput: 'token=[REDACTED:NPM_TOKEN]' });
+
     const huge = 'x'.repeat(MAX_SCRUB_INPUT_CHARS + 10);
     const res = scrubToolOutput(huge);
     expect(res.failOpenReason).toBeTruthy();

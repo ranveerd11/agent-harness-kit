@@ -99,6 +99,11 @@ const PROTECTED_HARNESS_FILENAMES = new Set([
   'opencode.json',
   'opencode.jsonc',
   't3code-harness.json',
+  'agent-harness-guard.json',
+  'policy.yaml',
+  'policy.yml',
+  'policy.toml',
+  'policy.json',
 ]);
 
 const PROTECTED_ROOT_PREFIXES = [
@@ -107,6 +112,10 @@ const PROTECTED_ROOT_PREFIXES = [
   `${VIRTUAL_HOME}/.codex`,
   `${VIRTUAL_HOME}/.config/opencode`,
   `${VIRTUAL_HOME}/.t3code`,
+  `${VIRTUAL_HOME}/.grok`,
+  `${VIRTUAL_HOME}/.cursor`,
+  `${VIRTUAL_HOME}/.copilot`,
+  `${VIRTUAL_HOME}/.config/agent-harness-kit`,
 ];
 
 const SAFE_ENV_FILENAMES = new Set([
@@ -265,11 +274,14 @@ export function isSensitiveSecretPath(pathStr: string): boolean {
 export function isProtectedHarnessTarget(pathStr: string): boolean {
   if (!pathStr || !pathStr.trim()) return false;
   const norm = normalizeVirtualPath(pathStr);
+  const name = basename(norm);
+  if (/^\.harness-policy\.(?:yaml|yml|toml|json)$/.test(name)) return true;
+  if (norm.endsWith('/.github/hooks/agent-harness-guard.json')) return true;
   const inProtectedRoot = PROTECTED_ROOT_PREFIXES.some(
     (root) => norm === root || norm.startsWith(`${root}/`)
   );
   if (!inProtectedRoot) return false;
-  return PROTECTED_HARNESS_FILENAMES.has(basename(norm));
+  return PROTECTED_HARNESS_FILENAMES.has(name);
 }
 
 export function matchesForbiddenAttribution(text: string): boolean {
@@ -823,6 +835,33 @@ function evaluateCommandInternal(
   if (!commandLine.trim()) {
     trace.push({ stage: 'Shell Parser', detail: 'Empty command allowed', status: 'pass' });
     return { decision: 'allow', reason: '', ruleId: 'allow' };
+  }
+
+  // Pipe-to-shell and dynamic process substitution / here-string defense
+  const cleanedForPipe = preprocessShellCommand(commandLine);
+  if (/(?:^|[;&\n])\s*(?:sudo\s+|env\s+)?(?:ba|z|da|k)?sh\b[^\n;|&]*(?:<\(|<<<|\/dev\/stdin|\/dev\/fd\/)/.test(cleanedForPipe)) {
+    trace.push({
+      stage: 'Pipe-to-Shell Guard',
+      detail: 'Blocked dynamic process substitution or stdin execution into shell',
+      status: 'block',
+    });
+    return {
+      decision: 'deny',
+      ruleId: 'pipe-to-shell',
+      reason: 'Dynamic process substitution or stdin execution into shell is blocked by global harness.',
+    };
+  }
+  if (/\|\s*(?:sudo\s+|env\s+)?(?:ba|z|da|k)?sh(?:\s+(?:-[a-zA-Z]*s[a-zA-Z]*|-))?(?:\s*$|\s*[;&\n])/.test(cleanedForPipe)) {
+    trace.push({
+      stage: 'Pipe-to-Shell Guard',
+      detail: 'Blocked pipe-to-shell execution (e.g. curl/wget/base64 | sh)',
+      status: 'block',
+    });
+    return {
+      decision: 'deny',
+      ruleId: 'pipe-to-shell',
+      reason: 'Pipe-to-shell execution into shell is blocked by global harness.',
+    };
   }
 
   let segments: string[][];

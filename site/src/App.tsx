@@ -41,6 +41,11 @@ export function App() {
               </a>
             </li>
             <li>
+              <a href="https://github.com/ranveerd11/agent-harness-kit/blob/main/docs/policy.md">
+                Policy engine
+              </a>
+            </li>
+            <li>
               <a href="https://github.com/ranveerd11/agent-harness-kit/blob/main/docs/threat-model.md">
                 Threat model
               </a>

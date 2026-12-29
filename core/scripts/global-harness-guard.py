@@ -11,13 +11,21 @@ Supports:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import fnmatch
 import json
 import os
 import re
 import shlex
+import stat
 import sys
 from pathlib import Path
+from typing import Any, Optional
+
+try:
+    import tomllib  # Python 3.11+
+except ImportError:
+    tomllib = None  # type: ignore[assignment]
 
 HARNESS_ROOT_RELDIRS = (
     ".claude",
@@ -134,13 +142,51 @@ SAFE_READ_ONLY_BINARIES = frozenset(
 SAFE_READ_ONLY_GIT_SUBCMDS = frozenset(
     {"status", "diff", "log", "show", "ls-files", "rev-parse", "blame", "check-ignore"}
 )
-INTERPRETER_BIN_RE = re.compile(r"^(?:python|node|ruby|perl|php)[\d.]*$")
+INTERPRETER_BIN_RE = re.compile(r"^(?:python|node|ruby|perl|php|deno|bun|lua|awk)[\d.]*$")
 SHELL_LANGUAGES = frozenset({"shell", "sh", "bash", "zsh", "powershell"})
 HOME_VAR_RE = re.compile(r"(?:\$\{HOME\}|\$HOME)(?=/|$)")
 SHELL_MUTATE_BINARIES = frozenset({"rm", "mv", "cp", "ln", "chmod", "sed", "tee", "truncate"})
 
-WRAPPER_BINARIES = frozenset({"sudo", "env", "command", "nohup", "nice", "time", "timeout", "exec"})
-SHELL_BINARIES = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+WRAPPER_BINARIES = frozenset(
+    {
+        "sudo",
+        "env",
+        "command",
+        "nohup",
+        "nice",
+        "time",
+        "timeout",
+        "exec",
+        "xargs",
+        "stdbuf",
+        "setsid",
+        "doas",
+        "ionice",
+        "busybox",
+    }
+)
+SHELL_BINARIES = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "ash", "rbash", "pwsh"})
+REMOTE_FETCH_BINARIES = frozenset(
+    {"curl", "wget", "fetch", "http", "xh", "lynx", "aria2c", "nc", "ncat", "socat", "ssh", "scp"}
+)
+DECODE_BINARIES = frozenset({"base64", "openssl", "xxd", "uudecode"})
+DANGEROUS_INLINE_EXEC_RE = re.compile(
+    r"\b(?:exec|eval|system|subprocess|compile|__import__|popen|spawn|child_process)\b|"
+    r"readFileSync\s*\(\s*0\s*\)|<STDIN>"
+)
+SAFE_INTERPRETER_MODULES = frozenset({"json.tool", "base64", "unittest", "pytest"})
+POLICY_FILENAMES = ("policy.yaml", "policy.yml", "policy.toml", "policy.json")
+REPO_POLICY_FILENAMES = (
+    ".harness-policy.yaml",
+    ".harness-policy.yml",
+    ".harness-policy.toml",
+    ".harness-policy.json",
+)
+POLICY_MAX_BYTES = 65536
+POLICY_MAX_REGEX_LEN = 200
+POLICY_MAX_RULES_PER_LIST = 100
+POLICY_MAX_MATCH_INPUT = 8192
+NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]")
 SHELL_KEYWORDS = frozenset({"!", "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done"})
 REDIRECT_OUT_RE = re.compile(r"^(?:[0-9]*>|>>|>\|&?|&>>?|&>)$")
 SUBSHELL_OR_EVAL_RE = re.compile(r"(\$\(|`|\beval\b)")
@@ -249,6 +295,15 @@ def contains_inline_secret_reference(code: str, base_cwd: str | None = None) -> 
     return False
 
 
+def contains_inline_protected_policy_mutation(code: str, base_cwd: str | None = None) -> bool:
+    if not INLINE_WRITE_INDICATOR_RE.search(code):
+        return False
+    for _, lit in INLINE_QUOTED_STR_RE.findall(code):
+        if is_protected_policy_target(lit.strip(), base_cwd=base_cwd):
+            return True
+    return False
+
+
 def contains_inline_protected_harness_mutation(code: str, base_cwd: str | None = None) -> bool:
     if not INLINE_WRITE_INDICATOR_RE.search(code):
         return False
@@ -260,11 +315,11 @@ def contains_inline_protected_harness_mutation(code: str, base_cwd: str | None =
 
 def emit(protocol: str, decision: str, reason: str = "") -> int:
     if protocol == "claude":
-        if decision == "deny":
+        if decision in {"deny", "ask"}:
             payload = {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
+                    "permissionDecision": decision,
                     "permissionDecisionReason": reason or "Blocked by global harness safety gate.",
                 }
             }
@@ -273,11 +328,593 @@ def emit(protocol: str, decision: str, reason: str = "") -> int:
         sys.stdout.write("{}\n")
         return 0
 
-    payload_agy: dict[str, str] = {"decision": decision}
-    if reason:
-        payload_agy["reason"] = reason
+    mapped_decision = decision
+    mapped_reason = reason
+    if decision == "ask":
+        mapped_decision = "deny"
+        if mapped_reason and not mapped_reason.lower().startswith("requires approval"):
+            mapped_reason = f"Requires approval: {mapped_reason}"
+        elif not mapped_reason:
+            mapped_reason = "Requires approval: blocked by global harness safety gate."
+
+    payload_agy: dict[str, str] = {"decision": mapped_decision}
+    if mapped_reason:
+        payload_agy["reason"] = mapped_reason
     sys.stdout.write(json.dumps(payload_agy) + "\n")
     return 0
+
+
+def _merge_decision(current: tuple[str, str], candidate: tuple[str, str]) -> tuple[str, str]:
+    rank = {"allow": 0, "ask": 1, "deny": 2}
+    if rank.get(candidate[0], 2) > rank.get(current[0], 0):
+        return candidate
+    return current
+
+
+@dataclass(frozen=True)
+class CompiledPolicyLayer:
+    deny_commands: tuple[re.Pattern[str], ...] = ()
+    deny_paths: tuple[str, ...] = ()
+    deny_branches: tuple[str, ...] = ()
+    ask_commands: tuple[re.Pattern[str], ...] = ()
+    ask_paths: tuple[str, ...] = ()
+    allow_commands: tuple[re.Pattern[str], ...] = ()
+    allow_paths: tuple[str, ...] = ()
+    allow_branches: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class EffectivePolicy:
+    global_layer: CompiledPolicyLayer = field(default_factory=CompiledPolicyLayer)
+    repo_layers: tuple[CompiledPolicyLayer, ...] = ()
+
+
+def _parse_yaml_scalar(raw: str) -> Any:
+    val = raw.strip()
+    if not val:
+        return ""
+    if val in {"[]", "{}"}:
+        return [] if val == "[]" else {}
+    if val.startswith(("|", ">", "&", "*", "!")):
+        raise ValueError(f"Unsupported YAML syntax in value: {val!r}")
+    if val.startswith('"'):
+        if len(val) < 2 or not val.endswith('"'):
+            raise ValueError(f"Unclosed double-quoted YAML scalar: {val!r}")
+        return json.loads(val)
+    if val.startswith("'"):
+        if len(val) < 2 or not val.endswith("'"):
+            raise ValueError(f"Unclosed single-quoted YAML scalar: {val!r}")
+        return val[1:-1].replace("''", "'")
+    if val.startswith("["):
+        if not val.endswith("]"):
+            raise ValueError(f"Unclosed inline YAML list: {val!r}")
+        inner = val[1:-1].strip()
+        if not inner:
+            return []
+        items: list[Any] = []
+        buf: list[str] = []
+        in_sq = False
+        in_dq = False
+        escaped = False
+        for ch in inner:
+            if in_dq:
+                buf.append(ch)
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_dq = False
+                continue
+            if in_sq:
+                buf.append(ch)
+                if ch == "'":
+                    in_sq = False
+                continue
+            if ch == '"':
+                in_dq = True
+                buf.append(ch)
+            elif ch == "'":
+                in_sq = True
+                buf.append(ch)
+            elif ch == ",":
+                items.append(_parse_yaml_scalar("".join(buf)))
+                buf = []
+            else:
+                buf.append(ch)
+        if in_sq or in_dq:
+            raise ValueError(f"Unclosed quote in inline YAML list: {val!r}")
+        items.append(_parse_yaml_scalar("".join(buf)))
+        return items
+    if val.startswith("{"):
+        raise ValueError(f"Inline YAML mappings other than '{{}}' are unsupported: {val!r}")
+    if ": " in val or " #" in val:
+        raise ValueError(f"Unquoted YAML scalar cannot contain ': ' or ' #': {val!r}")
+    lowered = val.lower()
+    if lowered in {"yes", "no", "on", "off", "y", "n", "null", "~"}:
+        raise ValueError(f"Ambiguous unquoted YAML 1.1 scalar {val!r} must be quoted")
+    if lowered == "true":
+        return True
+    if lowered == "false":
+        return False
+    if re.match(r"^[+-]?0[xXoObB][0-9a-fA-F_]+$", val) or re.match(r"^[+-]?0[0-7]+$", val):
+        raise ValueError(f"Octal/hex/binary integer literals are unsupported: {val!r}")
+    if re.match(r"^[+-]?(?:0|[1-9][0-9]*)$", val):
+        return int(val)
+    return val
+
+
+def _strip_yaml_inline_comment(line: str) -> str:
+    in_sq = False
+    in_dq = False
+    escaped = False
+    for i, ch in enumerate(line):
+        if in_dq:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_dq = False
+            continue
+        if in_sq:
+            if ch == "'":
+                in_sq = False
+            continue
+        if ch == '"':
+            in_dq = True
+        elif ch == "'":
+            in_sq = True
+        elif ch == "#" and (i == 0 or line[i - 1] in (" ", "\t")):
+            return line[:i].rstrip()
+    return line.rstrip()
+
+
+def _parse_yaml_subset(text: str) -> dict[str, Any]:
+    raw_lines = text.replace("\r\n", "\n").split("\n")
+    tokens: list[tuple[int, str, int]] = []
+    for lineno, raw in enumerate(raw_lines, start=1):
+        if not raw.strip():
+            continue
+        leading = len(raw) - len(raw.lstrip(" \t"))
+        if "\t" in raw[:leading]:
+            raise ValueError(f"YAML line {lineno}: tab indentation is forbidden")
+        stripped = _strip_yaml_inline_comment(raw[leading:])
+        if not stripped:
+            continue
+        if stripped in {"---", "..."} or stripped.startswith("%"):
+            raise ValueError(f"YAML line {lineno}: document markers and directives are unsupported")
+        tokens.append((leading, stripped, lineno))
+
+    if not tokens:
+        return {}
+
+    def _parse_block(idx: int, min_indent: int) -> tuple[Any, int]:
+        if idx >= len(tokens):
+            return {}, idx
+        indent, content, lineno = tokens[idx]
+        if indent < min_indent:
+            return {}, idx
+
+        if content.startswith("- ") or content == "-":
+            result_list: list[Any] = []
+            while idx < len(tokens):
+                c_indent, c_text, c_line = tokens[idx]
+                if c_indent < indent:
+                    break
+                if c_indent != indent:
+                    raise ValueError(f"YAML line {c_line}: inconsistent list indentation")
+                if not (c_text.startswith("- ") or c_text == "-"):
+                    break
+                item_str = c_text[2:].strip() if c_text.startswith("- ") else ""
+                idx += 1
+                if not item_str:
+                    if idx < len(tokens) and tokens[idx][0] > indent:
+                        nested, idx = _parse_block(idx, tokens[idx][0])
+                        result_list.append(nested)
+                    else:
+                        raise ValueError(f"YAML line {c_line}: empty list item is unsupported")
+                else:
+                    result_list.append(_parse_yaml_scalar(item_str))
+            return result_list, idx
+
+        result_dict: dict[str, Any] = {}
+        while idx < len(tokens):
+            c_indent, c_text, c_line = tokens[idx]
+            if c_indent < indent:
+                break
+            if c_indent != indent:
+                raise ValueError(f"YAML line {c_line}: inconsistent mapping indentation")
+            if c_text.startswith("- ") or c_text == "-":
+                break
+            if ":" not in c_text:
+                raise ValueError(f"YAML line {c_line}: expected 'key: value' mapping entry")
+            key_part, rest = c_text.split(":", 1)
+            key = key_part.strip()
+            if not key or key == "<<":
+                raise ValueError(f"YAML line {c_line}: invalid or unsupported key {key!r}")
+            if key in result_dict:
+                raise ValueError(f"YAML line {c_line}: duplicate key {key!r}")
+            val_part = rest.strip()
+            idx += 1
+            if not val_part:
+                if idx < len(tokens) and tokens[idx][0] > indent:
+                    nested_val, idx = _parse_block(idx, tokens[idx][0])
+                    result_dict[key] = nested_val
+                else:
+                    result_dict[key] = {}
+            else:
+                result_dict[key] = _parse_yaml_scalar(val_part)
+        return result_dict, idx
+
+    parsed, next_idx = _parse_block(0, 0)
+    if next_idx != len(tokens):
+        raise ValueError(f"YAML line {tokens[next_idx][2]}: unexpected trailing content")
+    if not isinstance(parsed, dict):
+        raise ValueError("Policy root must be a YAML mapping")
+    return parsed
+
+
+def _json_no_dup_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError(f"Duplicate JSON key: {k!r}")
+        out[k] = v
+    return out
+
+
+def _parse_policy_file(path: Path) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    try:
+        st = path.stat()
+    except OSError as exc:
+        return None, f"Cannot stat policy file '{path}': {exc}"
+    if not stat.S_ISREG(st.st_mode):
+        return None, f"Policy file '{path}' is not a regular file."
+    if st.st_size > POLICY_MAX_BYTES:
+        return None, f"Policy file '{path}' exceeds {POLICY_MAX_BYTES} byte limit."
+    try:
+        raw_text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return None, f"Cannot read policy file '{path}': {exc}"
+
+    suffix = path.suffix.lower()
+    try:
+        if suffix == ".json":
+            data = json.loads(raw_text, object_pairs_hook=_json_no_dup_pairs)
+        elif suffix == ".toml":
+            if tomllib is None:
+                return (
+                    None,
+                    f"Policy file '{path.name}' uses TOML which requires Python 3.11+ "
+                    f"(running Python {sys.version_info.major}.{sys.version_info.minor}); "
+                    "use policy.json or policy.yaml instead.",
+                )
+            data = tomllib.loads(raw_text)
+        elif suffix in {".yaml", ".yml"}:
+            data = _parse_yaml_subset(raw_text)
+        else:
+            return None, f"Unsupported policy file extension '{suffix}' for '{path}'."
+    except Exception as exc:
+        return None, f"Malformed policy file '{path}': {exc}"
+
+    if not isinstance(data, dict):
+        return None, f"Policy file '{path}' root must be an object/mapping."
+    return data, None
+
+
+def _compile_policy_regex_list(items: Any, field_name: str, source: str) -> tuple[tuple[re.Pattern[str], ...], Optional[str]]:
+    if items is None:
+        return (), None
+    if not isinstance(items, list):
+        return (), f"Policy '{source}': '{field_name}' must be a list of regex strings."
+    if len(items) > POLICY_MAX_RULES_PER_LIST:
+        return (), f"Policy '{source}': '{field_name}' exceeds max {POLICY_MAX_RULES_PER_LIST} rules."
+    compiled: list[re.Pattern[str]] = []
+    for raw in items:
+        if not isinstance(raw, str) or not raw:
+            return (), f"Policy '{source}': '{field_name}' entries must be non-empty strings."
+        if len(raw) > POLICY_MAX_REGEX_LEN:
+            return (), f"Policy '{source}': regex in '{field_name}' exceeds {POLICY_MAX_REGEX_LEN} chars."
+        if NESTED_QUANTIFIER_RE.search(raw):
+            return (), f"Policy '{source}': nested quantifier regex rejected in '{field_name}': {raw!r}"
+        try:
+            compiled.append(re.compile(raw))
+        except re.error as exc:
+            return (), f"Policy '{source}': invalid regex in '{field_name}' ({raw!r}): {exc}"
+    return tuple(compiled), None
+
+
+def _validate_policy_glob_list(items: Any, field_name: str, source: str) -> tuple[tuple[str, ...], Optional[str]]:
+    if items is None:
+        return (), None
+    if not isinstance(items, list):
+        return (), f"Policy '{source}': '{field_name}' must be a list of strings."
+    if len(items) > POLICY_MAX_RULES_PER_LIST:
+        return (), f"Policy '{source}': '{field_name}' exceeds max {POLICY_MAX_RULES_PER_LIST} entries."
+    out: list[str] = []
+    for raw in items:
+        if not isinstance(raw, str) or not raw.strip():
+            return (), f"Policy '{source}': '{field_name}' entries must be non-empty strings."
+        if len(raw) > POLICY_MAX_REGEX_LEN:
+            return (), f"Policy '{source}': entry in '{field_name}' exceeds {POLICY_MAX_REGEX_LEN} chars."
+        out.append(raw.strip())
+    return tuple(out), None
+
+
+def _validate_and_compile_policy(
+    raw: dict[str, Any], *, is_repo_local: bool, source: str
+) -> tuple[Optional[CompiledPolicyLayer], Optional[str]]:
+    version = raw.get("version")
+    if isinstance(version, bool) or version != 1:
+        return None, f"Policy '{source}': unsupported or missing 'version' ({version!r}); expected 1 (upgrade guard or fix policy)."
+
+    allowed_top = {"version", "packs", "deny", "ask", "allow_safe_exceptions"}
+    unknown_top = set(raw.keys()) - allowed_top
+    if unknown_top:
+        return None, f"Policy '{source}': unknown top-level key(s) {sorted(unknown_top)}."
+
+    packs = raw.get("packs")
+    if packs is not None:
+        if not isinstance(packs, list) or not all(isinstance(p, str) for p in packs):
+            return None, f"Policy '{source}': 'packs' must be a list of strings."
+        if len(packs) > 0:
+            return None, f"Policy '{source}': non-empty 'packs' ({packs}) are not yet supported in Phase 0; failing closed."
+
+    deny_raw = raw.get("deny") or {}
+    if not isinstance(deny_raw, dict):
+        return None, f"Policy '{source}': 'deny' must be a mapping."
+    unknown_deny = set(deny_raw.keys()) - {"commands", "paths", "protected_branches"}
+    if unknown_deny:
+        return None, f"Policy '{source}': unknown 'deny' key(s) {sorted(unknown_deny)}."
+
+    ask_raw = raw.get("ask") or {}
+    if not isinstance(ask_raw, dict):
+        return None, f"Policy '{source}': 'ask' must be a mapping."
+    unknown_ask = set(ask_raw.keys()) - {"commands", "paths"}
+    if unknown_ask:
+        return None, f"Policy '{source}': unknown 'ask' key(s) {sorted(unknown_ask)}."
+
+    exc_raw = raw.get("allow_safe_exceptions") or {}
+    if not isinstance(exc_raw, dict):
+        return None, f"Policy '{source}': 'allow_safe_exceptions' must be a mapping."
+    unknown_exc = set(exc_raw.keys()) - {"commands", "paths", "allowed_branches"}
+    if unknown_exc:
+        return None, f"Policy '{source}': unknown 'allow_safe_exceptions' key(s) {sorted(unknown_exc)}."
+
+    if is_repo_local and any(bool(exc_raw.get(k)) for k in ("commands", "paths", "allowed_branches")):
+        return None, f"Policy '{source}': monotonicity violation - repo-local policy cannot specify 'allow_safe_exceptions'."
+
+    deny_cmds, err = _compile_policy_regex_list(deny_raw.get("commands"), "deny.commands", source)
+    if err:
+        return None, err
+    deny_paths, err = _validate_policy_glob_list(deny_raw.get("paths"), "deny.paths", source)
+    if err:
+        return None, err
+    deny_branches, err = _validate_policy_glob_list(deny_raw.get("protected_branches"), "deny.protected_branches", source)
+    if err:
+        return None, err
+
+    ask_cmds, err = _compile_policy_regex_list(ask_raw.get("commands"), "ask.commands", source)
+    if err:
+        return None, err
+    ask_paths, err = _validate_policy_glob_list(ask_raw.get("paths"), "ask.paths", source)
+    if err:
+        return None, err
+
+    allow_cmds, err = _compile_policy_regex_list(exc_raw.get("commands"), "allow_safe_exceptions.commands", source)
+    if err:
+        return None, err
+    allow_paths, err = _validate_policy_glob_list(exc_raw.get("paths"), "allow_safe_exceptions.paths", source)
+    if err:
+        return None, err
+    allow_branches, err = _validate_policy_glob_list(exc_raw.get("allowed_branches"), "allow_safe_exceptions.allowed_branches", source)
+    if err:
+        return None, err
+
+    return (
+        CompiledPolicyLayer(
+            deny_commands=deny_cmds,
+            deny_paths=deny_paths,
+            deny_branches=deny_branches,
+            ask_commands=ask_cmds,
+            ask_paths=ask_paths,
+            allow_commands=allow_cmds,
+            allow_paths=allow_paths,
+            allow_branches=allow_branches,
+        ),
+        None,
+    )
+
+
+def _find_git_root(start_dir: Path) -> Optional[Path]:
+    curr = start_dir.resolve(strict=False)
+    for _ in range(20):
+        if (curr / ".git").exists():
+            return curr
+        if curr.parent == curr:
+            break
+        curr = curr.parent
+    return None
+
+
+def load_effective_policy(default_cwd: Optional[str] = None) -> tuple[Optional[EffectivePolicy], Optional[str]]:
+    global_layer = CompiledPolicyLayer()
+    env_policy = os.environ.get("HFY_POLICY_FILE", "").strip()
+    if env_policy:
+        p = Path(env_policy).expanduser()
+        if not p.exists():
+            return None, f"HFY_POLICY_FILE '{env_policy}' does not exist; failing closed."
+        raw, err = _parse_policy_file(p)
+        if err or raw is None:
+            return None, err
+        compiled, err = _validate_and_compile_policy(raw, is_repo_local=False, source=str(p))
+        if err or compiled is None:
+            return None, err
+        global_layer = compiled
+    else:
+        home = Path.home().resolve(strict=False)
+        xdg_config = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config")).resolve(strict=False)
+        policy_dir = xdg_config / "agent-harness-kit"
+        if policy_dir.is_dir():
+            found_global = [policy_dir / name for name in POLICY_FILENAMES if (policy_dir / name).exists()]
+            if len(found_global) > 1:
+                names = ", ".join(p.name for p in found_global)
+                return None, f"Multiple global policy files found in '{policy_dir}' ({names}); keep only one."
+            if len(found_global) == 1:
+                raw, err = _parse_policy_file(found_global[0])
+                if err or raw is None:
+                    return None, err
+                compiled, err = _validate_and_compile_policy(raw, is_repo_local=False, source=str(found_global[0]))
+                if err or compiled is None:
+                    return None, err
+                global_layer = compiled
+
+    repo_layers: list[CompiledPolicyLayer] = []
+    cwd_path = Path(default_cwd or os.getcwd()).resolve(strict=False)
+    git_root = _find_git_root(cwd_path)
+    search_dirs: list[Path] = []
+    if git_root is not None:
+        curr = cwd_path
+        while True:
+            search_dirs.append(curr)
+            if curr == git_root or curr.parent == curr:
+                break
+            curr = curr.parent
+        search_dirs.reverse()
+    else:
+        search_dirs = [cwd_path]
+
+    for sdir in search_dirs:
+        if not sdir.is_dir():
+            continue
+        found_repo = [sdir / name for name in REPO_POLICY_FILENAMES if (sdir / name).exists()]
+        if len(found_repo) > 1:
+            names = ", ".join(p.name for p in found_repo)
+            return None, f"Multiple repo-local policy files found in '{sdir}' ({names}); keep only one."
+        if len(found_repo) == 1:
+            raw, err = _parse_policy_file(found_repo[0])
+            if err or raw is None:
+                return None, err
+            compiled, err = _validate_and_compile_policy(raw, is_repo_local=True, source=str(found_repo[0]))
+            if err or compiled is None:
+                return None, err
+            repo_layers.append(compiled)
+
+    return EffectivePolicy(global_layer=global_layer, repo_layers=tuple(repo_layers)), None
+
+
+def _matches_path_glob(path_str: str, base_cwd: Optional[str], pattern: str) -> bool:
+    candidate = _normalize_candidate_path(path_str.strip(), base_cwd=base_cwd)
+    cand_posix = candidate.as_posix()
+    name = candidate.name
+    if fnmatch.fnmatch(cand_posix, pattern) or fnmatch.fnmatch(name, pattern):
+        return True
+    if base_cwd:
+        try:
+            rel = candidate.relative_to(Path(base_cwd).resolve(strict=False)).as_posix()
+            if fnmatch.fnmatch(rel, pattern):
+                return True
+        except ValueError:
+            pass
+    return False
+
+
+def evaluate_policy_path(path_str: str, base_cwd: Optional[str], policy: Optional[EffectivePolicy]) -> tuple[str, str]:
+    if not policy or not path_str or not path_str.strip():
+        return "allow", ""
+    for layer in policy.repo_layers:
+        for pat in layer.deny_paths:
+            if _matches_path_glob(path_str, base_cwd, pat):
+                return "deny", f"Path '{path_str}' is blocked by repo-local policy ('{pat}')."
+    g = policy.global_layer
+    exempt = any(_matches_path_glob(path_str, base_cwd, pat) for pat in g.allow_paths)
+    if not exempt:
+        for pat in g.deny_paths:
+            if _matches_path_glob(path_str, base_cwd, pat):
+                return "deny", f"Path '{path_str}' is blocked by global policy ('{pat}')."
+    for layer in policy.repo_layers:
+        for pat in layer.ask_paths:
+            if _matches_path_glob(path_str, base_cwd, pat):
+                return "ask", f"Path '{path_str}' requires approval per repo-local policy ('{pat}')."
+    if not exempt:
+        for pat in g.ask_paths:
+            if _matches_path_glob(path_str, base_cwd, pat):
+                return "ask", f"Path '{path_str}' requires approval per global policy ('{pat}')."
+    return "allow", ""
+
+
+def evaluate_policy_command_segment(norm_seg: str, policy: Optional[EffectivePolicy]) -> tuple[str, str]:
+    if not policy or not norm_seg:
+        return "allow", ""
+    has_cmd_rules = bool(policy.global_layer.deny_commands or policy.global_layer.ask_commands) or any(
+        layer.deny_commands or layer.ask_commands for layer in policy.repo_layers
+    )
+    if has_cmd_rules and len(norm_seg) > POLICY_MAX_MATCH_INPUT:
+        return (
+            "deny",
+            f"Command segment exceeds {POLICY_MAX_MATCH_INPUT}-byte policy inspection limit; failing closed.",
+        )
+    for layer in policy.repo_layers:
+        for pat in layer.deny_commands:
+            if pat.search(norm_seg):
+                return "deny", f"Command blocked by repo-local policy pattern '{pat.pattern}'."
+    g = policy.global_layer
+    exempt = any(pat.fullmatch(norm_seg) for pat in g.allow_commands)
+    if not exempt:
+        for pat in g.deny_commands:
+            if pat.search(norm_seg):
+                return "deny", f"Command blocked by global policy pattern '{pat.pattern}'."
+    for layer in policy.repo_layers:
+        for pat in layer.ask_commands:
+            if pat.search(norm_seg):
+                return "ask", f"Command requires approval per repo-local policy pattern '{pat.pattern}'."
+    if not exempt:
+        for pat in g.ask_commands:
+            if pat.search(norm_seg):
+                return "ask", f"Command requires approval per global policy pattern '{pat.pattern}'."
+    return "allow", ""
+
+
+def evaluate_policy_protected_branch(push_args: list[str], policy: Optional[EffectivePolicy]) -> Optional[str]:
+    if not policy:
+        return None
+    positionals: list[str] = []
+    skip_next = False
+    opts_with_val = {"--repo", "--receive-pack", "--exec", "-o", "--push-option"}
+    for tok in push_args:
+        if skip_next:
+            skip_next = False
+            continue
+        if tok in opts_with_val:
+            skip_next = True
+            continue
+        if tok.startswith("-"):
+            continue
+        positionals.append(tok)
+
+    refspecs = positionals[1:] if len(positionals) >= 2 else []
+    branches: list[str] = []
+    for ref in refspecs:
+        target = ref.split(":", 1)[1] if ":" in ref else ref
+        target = target.lstrip("+")
+        if target.startswith("refs/heads/"):
+            target = target[len("refs/heads/") :]
+        if target:
+            branches.append(target)
+
+    for br in branches:
+        for layer in policy.repo_layers:
+            for pat in layer.deny_branches:
+                if fnmatch.fnmatch(br, pat):
+                    return f"Pushing to protected branch '{br}' is blocked by repo-local policy ('{pat}')."
+        g = policy.global_layer
+        exempt = any(fnmatch.fnmatch(br, pat) for pat in g.allow_branches)
+        if not exempt:
+            for pat in g.deny_branches:
+                if fnmatch.fnmatch(br, pat):
+                    return f"Pushing to protected branch '{br}' is blocked by global policy ('{pat}')."
+    return None
 
 
 def preprocess_shell_command(command_line: str) -> str:
@@ -356,7 +993,81 @@ def preprocess_shell_command(command_line: str) -> str:
     return "".join(out)
 
 
-def split_shell_segments(command_line: str) -> list[list[str]]:
+def _extract_unquoted_substitutions(cleaned: str) -> list[str]:
+    """Extract inner command strings from backticks and $(...) outside single quotes."""
+    subs: list[str] = []
+    n = len(cleaned)
+    i = 0
+    in_single = False
+    while i < n:
+        ch = cleaned[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "'":
+            in_single = True
+            i += 1
+            continue
+        if ch == "`":
+            j = i + 1
+            while j < n:
+                if cleaned[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if cleaned[j] == "`":
+                    break
+                j += 1
+            if j < n:
+                inner = cleaned[i + 1 : j].strip()
+                if inner:
+                    subs.append(inner)
+                i = j + 1
+                continue
+        if ch == "$" and i + 1 < n and cleaned[i + 1] == "(":
+            depth = 1
+            j = i + 2
+            sub_sq = False
+            sub_dq = False
+            while j < n and depth > 0:
+                c = cleaned[j]
+                if sub_sq:
+                    if c == "'":
+                        sub_sq = False
+                elif sub_dq:
+                    if c == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if c == '"':
+                        sub_dq = False
+                else:
+                    if c == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if c == "'":
+                        sub_sq = True
+                    elif c == '"':
+                        sub_dq = True
+                    elif c == "(":
+                        depth += 1
+                    elif c == ")":
+                        depth -= 1
+                j += 1
+            if depth == 0:
+                inner = cleaned[i + 2 : j - 1].strip()
+                if inner:
+                    subs.append(inner)
+                i = j
+                continue
+        i += 1
+    return subs
+
+
+def _tokenize_shell_lines(command_line: str) -> list[str]:
     cleaned = preprocess_shell_command(command_line)
     if not cleaned.strip():
         return []
@@ -364,20 +1075,132 @@ def split_shell_segments(command_line: str) -> list[list[str]]:
     lexer.whitespace = " \t\r"
     lexer.commenters = ""
     lexer.whitespace_split = True
-    tokens = list(lexer)
-    segments: list[list[str]] = []
-    current: list[str] = []
-    for tok in tokens:
-        if set(tok) <= {";", "&", "|", "(", ")", "\n"} or tok in {"{", "}"}:
-            if current:
-                segments.append(current)
-                current = []
-        elif not current and tok in SHELL_KEYWORDS:
+    raw_tokens = list(lexer)
+    # Join newlines immediately following |, |&, &&, || (including shlex-merged tokens like '|\n')
+    tokens: list[str] = []
+    for tok in raw_tokens:
+        if "\n" in tok and set(tok) <= {"|", "&", "\n"}:
+            stripped_nl = tok.replace("\n", "")
+            if stripped_nl in {"|", "|&", "&&", "||"}:
+                tokens.append(stripped_nl)
+                continue
+        if tok == "\n" and tokens and tokens[-1] in {"|", "|&", "&&", "||"}:
             continue
-        else:
-            current.append(tok)
-    if current:
-        segments.append(current)
+        tokens.append(tok)
+    return tokens
+
+
+def split_shell_pipelines(command_line: str) -> list[list[list[str]]]:
+    """Split shell command into lists of pipelines, where each pipeline is a list of
+    argv stages separated by '|' or '|&'. Preserves downstream group commands like
+    `curl u | (bash)` and `curl u | { sh; }`, and ignores '|' inside `case ... in a|b)`.
+    """
+    tokens = _tokenize_shell_lines(command_line)
+    if not tokens:
+        return []
+
+    pipelines: list[list[list[str]]] = []
+    cur_pipe: list[list[str]] = []
+    cur_stage: list[str] = []
+    in_case_header = False
+    in_case_pattern = False
+    after_pipe = False
+
+    def flush_stage() -> None:
+        nonlocal cur_stage
+        if cur_stage:
+            cur_pipe.append(cur_stage)
+            cur_stage = []
+
+    def flush_pipe() -> None:
+        nonlocal cur_pipe
+        flush_stage()
+        if cur_pipe:
+            pipelines.append(cur_pipe)
+            cur_pipe = []
+
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+
+        # Track `case $x in a|b) cmd ;; esac` so pattern `|` is never misclassified as pipe
+        if not cur_stage and tok == "case":
+            in_case_header = True
+            i += 1
+            continue
+        if in_case_header:
+            if tok == "in":
+                in_case_header = False
+                in_case_pattern = True
+            i += 1
+            continue
+        if in_case_pattern:
+            if tok == ")":
+                in_case_pattern = False
+            elif tok == "esac":
+                in_case_pattern = False
+            i += 1
+            continue
+        if tok == ";;":
+            flush_pipe()
+            in_case_pattern = True
+            after_pipe = False
+            i += 1
+            continue
+        if tok == "esac":
+            flush_pipe()
+            in_case_pattern = False
+            after_pipe = False
+            i += 1
+            continue
+
+        # Process substitution `<(` stays attached to current stage so segment check sees it
+        if tok == "<(" or tok == ">(" or tok == "<<<":
+            cur_stage.append(tok)
+            after_pipe = False
+            i += 1
+            continue
+
+        # Pipe operator
+        if tok in {"|", "|&"}:
+            flush_stage()
+            after_pipe = True
+            i += 1
+            continue
+
+        # Group openers immediately after `|` remain part of the downstream pipeline
+        if after_pipe and tok in {"(", "{"}:
+            after_pipe = False
+            i += 1
+            continue
+
+        # Command list separators
+        if tok in {";", "&&", "||", "&", "\n", "(", ")", "{", "}"} or (
+            set(tok) <= {";", "&", "|", "(", ")", "\n"}
+        ):
+            flush_pipe()
+            after_pipe = False
+            i += 1
+            continue
+
+        if not cur_stage and tok in SHELL_KEYWORDS:
+            i += 1
+            continue
+
+        cur_stage.append(tok)
+        after_pipe = False
+        i += 1
+
+    flush_pipe()
+    return pipelines
+
+
+def split_shell_segments(command_line: str) -> list[list[str]]:
+    segments: list[list[str]] = []
+    for pipeline in split_shell_pipelines(command_line):
+        for stage in pipeline:
+            segments.append(stage)
     return segments
 
 
@@ -396,7 +1219,14 @@ def _unwrap_command_prefix_ex(argv: list[str]) -> tuple[list[str], bool, list[st
     tokens = list(argv)
     spoofed_role = False
     chdirs: list[str] = []
-    protected_env_vars = {"HFY_TIER_ROLE", "HFY_TIER_DEPTH", "HFY_PATTERNS_FILE", "HFY_PROTECT_HARNESS"}
+    protected_env_vars = {
+        "HFY_TIER_ROLE",
+        "HFY_TIER_DEPTH",
+        "HFY_PATTERNS_FILE",
+        "HFY_PROTECT_HARNESS",
+        "HFY_POLICY_FILE",
+        "XDG_CONFIG_HOME",
+    }
     while tokens:
         idx = 0
         while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
@@ -416,10 +1246,23 @@ def _unwrap_command_prefix_ex(argv: list[str]) -> tuple[list[str], bool, list[st
         if head not in WRAPPER_BINARIES:
             return tokens, spoofed_role, chdirs
         tokens = tokens[1:]
+        sudo_shell = False
         while tokens and tokens[0].startswith("-"):
             flag = tokens.pop(0)
-            if head == "sudo" and flag in {"-u", "-g", "-C", "--user", "--group"} and tokens:
+            if head == "sudo":
+                if flag in {"-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "--user", "--group"} and tokens:
+                    tokens.pop(0)
+                elif flag in {"-s", "-i", "--shell", "--login"}:
+                    sudo_shell = True
+            elif head == "doas" and flag == "-u" and tokens:
                 tokens.pop(0)
+            elif head == "stdbuf" and flag in {"-i", "-o", "-e"} and tokens:
+                tokens.pop(0)
+            elif head == "ionice" and flag in {"-c", "-n"} and tokens:
+                tokens.pop(0)
+            elif head == "xargs":
+                if flag in {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"} and tokens:
+                    tokens.pop(0)
             elif head == "env":
                 if flag == "--":
                     break
@@ -489,6 +1332,8 @@ def _unwrap_command_prefix_ex(argv: list[str]) -> tuple[list[str], bool, list[st
                 tokens.pop(0)
         if head == "timeout" and tokens and re.match(r"^\d+(\.\d+)?[smhd]?$", tokens[0]):
             tokens.pop(0)
+        if sudo_shell and not tokens:
+            return ["sh"], spoofed_role, chdirs
     return tokens, spoofed_role, chdirs
 
 
@@ -688,6 +1533,7 @@ def check_git_segment(
     raw_cmd: str,
     base_cwd: str | None = None,
     cwd_unresolvable: bool = False,
+    policy: Optional[EffectivePolicy] = None,
 ) -> str | None:
     subcmd, global_opts, rest = extract_git_subcommand(argv)
     if not subcmd:
@@ -723,7 +1569,10 @@ def check_git_segment(
             return "Attribution pattern file missing or empty; commits fail closed."
         return check_git_commit(rest, patterns, raw_cmd, base_cwd=git_cwd, cwd_unresolvable=git_unresolvable)
     if subcmd == "push":
-        return check_git_push(rest)
+        builtin_push = check_git_push(rest)
+        if builtin_push:
+            return builtin_push
+        return evaluate_policy_protected_branch(rest, policy)
     if subcmd == "reset" and "--hard" in rest:
         return "Destructive 'git reset --hard' is blocked by global harness."
     if subcmd == "clean" and any(t.startswith("-") and "f" in t for t in rest):
@@ -788,12 +1637,13 @@ def check_gh_segment(
 
 
 def check_protected_harness_segment(argv: list[str], base_cwd: str | None = None) -> str | None:
-    if os.environ.get("HFY_ALLOW_HARNESS_EDIT") == "1":
-        return None
+    allow_edit = os.environ.get("HFY_ALLOW_HARNESS_EDIT") == "1"
     for idx, tok in enumerate(argv):
         if REDIRECT_OUT_RE.match(tok) and idx + 1 < len(argv):
             target = argv[idx + 1]
-            if is_protected_harness_target(target, base_cwd=base_cwd):
+            if is_protected_policy_target(target, base_cwd=base_cwd):
+                return f"Redirecting output into protected policy file '{target}' is blocked by global harness."
+            if not allow_edit and is_protected_harness_target(target, base_cwd=base_cwd):
                 return f"Redirecting output into protected harness file '{target}' is blocked by global harness."
 
     binary = Path(argv[0]).name
@@ -813,7 +1663,9 @@ def check_protected_harness_segment(argv: list[str], base_cwd: str | None = None
         for cand in candidates:
             if cand.startswith("-") or not cand:
                 continue
-            if is_protected_harness_target(cand, base_cwd=base_cwd):
+            if is_protected_policy_target(cand, base_cwd=base_cwd):
+                return f"Mutating protected policy file '{cand}' via '{binary}' is blocked by global harness."
+            if not allow_edit and is_protected_harness_target(cand, base_cwd=base_cwd):
                 return f"Mutating protected harness file '{cand}' via '{binary}' is blocked by global harness."
     return None
 
@@ -835,6 +1687,8 @@ def check_fs_segment(argv: list[str], base_cwd: str | None = None) -> str | None
         for code in _extract_inline_code_args(argv):
             if contains_inline_secret_reference(code, base_cwd=base_cwd):
                 return f"Inline '{binary}' snippet referencing sensitive secret file is blocked by global harness."
+            if contains_inline_protected_policy_mutation(code, base_cwd=base_cwd):
+                return f"Inline '{binary}' snippet mutating protected policy file is blocked by global harness."
             if os.environ.get("HFY_ALLOW_HARNESS_EDIT") != "1":
                 if contains_inline_protected_harness_mutation(code, base_cwd=base_cwd):
                     return f"Inline '{binary}' snippet mutating protected harness file is blocked by global harness."
@@ -855,19 +1709,154 @@ def extract_shell_c_payload(argv: list[str]) -> str | None:
     return None
 
 
+def _is_shell_reading_stdin(argv: list[str]) -> bool:
+    if extract_shell_c_payload(argv) is not None:
+        return False
+    args = argv[1:]
+    if not args:
+        return True
+    idx = 0
+    while idx < len(args):
+        tok = args[idx]
+        if tok == "--":
+            rest = args[idx + 1 :]
+            return not rest or rest[0] in {"-", "/dev/stdin"} or rest[0].startswith("/dev/fd/")
+        if tok in {"-s", "-"}:
+            return True
+        if tok.startswith("-") and not tok.startswith("--") and "s" in tok[1:]:
+            return True
+        if tok in {"-o", "+o"} and idx + 1 < len(args):
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        if tok in {"/dev/stdin"} or tok.startswith("/dev/fd/"):
+            return True
+        return False
+    return True
+
+
+def _is_remote_fetcher_stage(argv: list[str]) -> bool:
+    if not argv:
+        return False
+    binary = Path(argv[0]).name
+    if binary in REMOTE_FETCH_BINARIES:
+        return True
+    if binary == "gh" and len(argv) >= 2 and argv[1] == "api":
+        return True
+    return False
+
+
+def _is_decoder_stage(argv: list[str]) -> bool:
+    if not argv:
+        return False
+    binary = Path(argv[0]).name
+    return binary in DECODE_BINARIES
+
+
+def _check_downstream_interpreter(argv: list[str]) -> tuple[str, str]:
+    binary = Path(argv[0]).name
+    args = argv[1:]
+    if not args:
+        return "deny", f"Piping remote/decoded data directly into '{binary}' stdin is blocked by global harness."
+
+    inline_snippets = _extract_inline_code_args(argv)
+    if inline_snippets:
+        for snippet in inline_snippets:
+            if DANGEROUS_INLINE_EXEC_RE.search(snippet):
+                return "deny", f"Piping remote/decoded data into inline '{binary}' execution is blocked by global harness."
+        return "ask", f"Piping remote/decoded data into inline '{binary}' requires approval."
+
+    for tok in args:
+        if tok in {"-", "/dev/stdin"} or tok.startswith("/dev/fd/"):
+            return "deny", f"Piping remote/decoded data into '{binary} {tok}' is blocked by global harness."
+
+    opts_with_value = {"-W", "-X", "--check-hash-based-pycs", "-r", "--require", "--import", "--loader", "-I"}
+    idx = 0
+    while idx < len(args):
+        tok = args[idx]
+        if tok == "-m" and idx + 1 < len(args):
+            mod_name = args[idx + 1]
+            if mod_name in SAFE_INTERPRETER_MODULES:
+                return "allow", ""
+            return "ask", f"Piping remote/decoded data into '{binary} -m {mod_name}' requires approval."
+        if tok in opts_with_value and idx + 1 < len(args):
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        # Non-flag script file operand (e.g. `cat x | python3 process.py`)
+        return "allow", ""
+    return "deny", f"Piping remote/decoded data into '{binary}' stdin is blocked by global harness."
+
+
+def _check_pipeline(stages: list[list[str]]) -> tuple[str, str]:
+    if len(stages) < 2:
+        return "allow", ""
+    unwrapped: list[list[str]] = []
+    for st in stages:
+        try:
+            u, _, _ = _unwrap_command_prefix_ex(st)
+        except ValueError as exc:
+            return "deny", f"Unparseable pipeline wrapper syntax blocked: {exc}"
+        unwrapped.append(u)
+
+    best: tuple[str, str] = ("allow", "")
+    has_upstream_fetch_or_decode = False
+    for idx, argv in enumerate(unwrapped):
+        if idx > 0 and argv:
+            binary = Path(argv[0]).name
+            if binary in SHELL_BINARIES and _is_shell_reading_stdin(argv):
+                return "deny", f"Pipe-to-shell execution into '{binary}' is blocked by global harness."
+            if has_upstream_fetch_or_decode and INTERPRETER_BIN_RE.match(binary):
+                best = _merge_decision(best, _check_downstream_interpreter(argv))
+                if best[0] == "deny":
+                    return best
+        if _is_remote_fetcher_stage(argv) or _is_decoder_stage(argv):
+            has_upstream_fetch_or_decode = True
+    return best
+
+
+def _check_dynamic_shell_segment(argv: list[str]) -> Optional[str]:
+    binary = "." if argv[0] == "." else Path(argv[0]).name
+    if binary not in SHELL_BINARIES and binary not in {"source", ".", "eval", "exec"}:
+        return None
+    for tok in argv[1:]:
+        if tok in {"<(", "<<<", "/dev/stdin"} or tok.startswith(("<(", "/dev/fd/")):
+            return f"Dynamic process substitution or stdin execution ('{tok}') into '{binary}' is blocked by global harness."
+    if binary in SHELL_BINARIES:
+        c_payload = extract_shell_c_payload(argv)
+        if c_payload is not None:
+            stripped = c_payload.lstrip()
+            if stripped.startswith(("$", "`")):
+                return f"Dynamic shell '-c' payload starting with expansion in '{binary}' is blocked by global harness."
+    return None
+
+
 def evaluate_command(
     command_line: str,
     depth: int = 0,
     default_cwd: str | None = None,
     cwd_unresolvable: bool = False,
+    policy: Optional[EffectivePolicy] = None,
+    policy_loaded: bool = False,
 ) -> tuple[str, str]:
     if depth > 3:
         return "deny", "Excessive nested shell wrapper depth blocked."
     if not command_line.strip():
         return "allow", ""
 
+    if not policy_loaded:
+        loaded_pol, pol_err = load_effective_policy(default_cwd=default_cwd)
+        if pol_err:
+            return "deny", pol_err
+        policy = loaded_pol
+        policy_loaded = True
+
     try:
-        segments = split_shell_segments(command_line)
+        pipelines = split_shell_pipelines(command_line)
     except ValueError as exc:
         return "deny", f"Unparseable shell command syntax blocked by safety gate: {exc}"
 
@@ -877,76 +1866,140 @@ def evaluate_command(
 
     current_cwd = default_cwd or os.getcwd()
     cwd_unresolvable = bool(cwd_unresolvable)
+    best_decision: tuple[str, str] = ("allow", "")
 
-    if os.environ.get("HFY_ALLOW_HARNESS_EDIT") != "1":
-        for redir_match in REDIRECT_TARGET_RE.finditer(command_line):
-            redir_target = redir_match.group(1).strip("'\"")
-            if is_protected_harness_target(redir_target, base_cwd=current_cwd):
-                return "deny", f"Shell redirection to protected harness file '{redir_target}' is blocked."
+    allow_edit = os.environ.get("HFY_ALLOW_HARNESS_EDIT") == "1"
+    for redir_match in REDIRECT_TARGET_RE.finditer(command_line):
+        redir_target = redir_match.group(1).strip("'\"")
+        if is_protected_policy_target(redir_target, base_cwd=current_cwd):
+            return "deny", f"Shell redirection to protected policy file '{redir_target}' is blocked."
+        if not allow_edit and is_protected_harness_target(redir_target, base_cwd=current_cwd):
+            return "deny", f"Shell redirection to protected harness file '{redir_target}' is blocked."
+        pol_redir = evaluate_policy_path(redir_target, current_cwd, policy)
+        best_decision = _merge_decision(best_decision, pol_redir)
+        if best_decision[0] == "deny":
+            return best_decision
 
-    for raw_argv in segments:
-        try:
-            argv, spoofed, chdirs = _unwrap_command_prefix_ex(raw_argv)
-        except ValueError as exc:
-            return "deny", f"Unparseable command wrapper syntax blocked by safety gate: {exc}"
-        if spoofed:
-            return "deny", "Overriding or clearing harness environment variables is forbidden."
-        if not argv:
-            continue
-        binary = Path(argv[0]).name
+    # Inspect unquoted command substitutions (`...` and $(...)) recursively
+    cleaned_cmd = preprocess_shell_command(command_line)
+    for sub_cmd in _extract_unquoted_substitutions(cleaned_cmd):
+        sub_dec = evaluate_command(
+            sub_cmd,
+            depth + 1,
+            default_cwd=current_cwd,
+            cwd_unresolvable=cwd_unresolvable,
+            policy=policy,
+            policy_loaded=True,
+        )
+        best_decision = _merge_decision(best_decision, sub_dec)
+        if best_decision[0] == "deny":
+            return best_decision
 
-        if binary == "eval":
-            return "deny", "Direct 'eval' execution is blocked by global harness."
+    for pipeline in pipelines:
+        pipe_dec = _check_pipeline(pipeline)
+        best_decision = _merge_decision(best_decision, pipe_dec)
+        if best_decision[0] == "deny":
+            return best_decision
 
-        if binary == "cd":
-            cd_idx = 1
-            while cd_idx < len(argv) and argv[cd_idx].startswith("-") and argv[cd_idx] != "-":
-                opt = argv[cd_idx]
-                cd_idx += 1
-                if opt == "--":
-                    break
-            if cd_idx >= len(argv):
-                current_cwd = str(Path.home())
-                cwd_unresolvable = False
-            else:
-                current_cwd, cwd_unresolvable = _apply_cd_target(current_cwd, cwd_unresolvable, argv[cd_idx])
-            continue
+        for raw_argv in pipeline:
+            try:
+                argv, spoofed, chdirs = _unwrap_command_prefix_ex(raw_argv)
+            except ValueError as exc:
+                return "deny", f"Unparseable command wrapper syntax blocked by safety gate: {exc}"
+            if spoofed:
+                return "deny", "Overriding or clearing harness environment variables is forbidden."
+            if not argv:
+                continue
+            binary = Path(argv[0]).name
 
-        seg_cwd = current_cwd
-        seg_unresolvable = cwd_unresolvable
-        for cdir in chdirs:
-            seg_cwd, seg_unresolvable = _apply_cd_target(seg_cwd, seg_unresolvable, cdir)
+            if binary == "eval":
+                return "deny", "Direct 'eval' execution is blocked by global harness."
 
-        if binary in SHELL_BINARIES:
-            c_payload = extract_shell_c_payload(argv)
-            if c_payload is not None:
-                sub_dec, sub_reason = evaluate_command(
-                    c_payload, depth + 1, default_cwd=seg_cwd, cwd_unresolvable=seg_unresolvable
+            dyn_err = _check_dynamic_shell_segment(argv)
+            if dyn_err:
+                return "deny", dyn_err
+
+            if binary == "cd":
+                cd_idx = 1
+                while cd_idx < len(argv) and argv[cd_idx].startswith("-") and argv[cd_idx] != "-":
+                    opt = argv[cd_idx]
+                    cd_idx += 1
+                    if opt == "--":
+                        break
+                if cd_idx >= len(argv):
+                    current_cwd = str(Path.home())
+                    cwd_unresolvable = False
+                else:
+                    current_cwd, cwd_unresolvable = _apply_cd_target(current_cwd, cwd_unresolvable, argv[cd_idx])
+                continue
+
+            seg_cwd = current_cwd
+            seg_unresolvable = cwd_unresolvable
+            for cdir in chdirs:
+                seg_cwd, seg_unresolvable = _apply_cd_target(seg_cwd, seg_unresolvable, cdir)
+
+            if binary in SHELL_BINARIES:
+                pol_shell_dec = evaluate_policy_command_segment(shlex.join(argv), policy)
+                best_decision = _merge_decision(best_decision, pol_shell_dec)
+                if best_decision[0] == "deny":
+                    return best_decision
+                c_payload = extract_shell_c_payload(argv)
+                if c_payload is not None:
+                    sub_dec = evaluate_command(
+                        c_payload,
+                        depth + 1,
+                        default_cwd=seg_cwd,
+                        cwd_unresolvable=seg_unresolvable,
+                        policy=policy,
+                        policy_loaded=True,
+                    )
+                    best_decision = _merge_decision(best_decision, sub_dec)
+                    if best_decision[0] == "deny":
+                        return best_decision
+                continue
+
+            prot_reason = check_protected_harness_segment(argv, base_cwd=seg_cwd)
+            if prot_reason:
+                return "deny", prot_reason
+
+            reason: str | None = None
+            if binary == "git":
+                reason = check_git_segment(
+                    argv,
+                    patterns,
+                    patterns_loaded,
+                    command_line,
+                    base_cwd=seg_cwd,
+                    cwd_unresolvable=seg_unresolvable,
+                    policy=policy,
                 )
-                if sub_dec != "allow":
-                    return sub_dec, sub_reason
-            continue
+            elif binary == "gh":
+                reason = check_gh_segment(
+                    argv, patterns, patterns_loaded, command_line, base_cwd=seg_cwd, cwd_unresolvable=seg_unresolvable
+                )
+            else:
+                reason = check_fs_segment(argv, base_cwd=seg_cwd)
 
-        prot_reason = check_protected_harness_segment(argv, base_cwd=seg_cwd)
-        if prot_reason:
-            return "deny", prot_reason
+            if reason:
+                return "deny", reason
 
-        reason: str | None = None
-        if binary == "git":
-            reason = check_git_segment(
-                argv, patterns, patterns_loaded, command_line, base_cwd=seg_cwd, cwd_unresolvable=seg_unresolvable
-            )
-        elif binary == "gh":
-            reason = check_gh_segment(
-                argv, patterns, patterns_loaded, command_line, base_cwd=seg_cwd, cwd_unresolvable=seg_unresolvable
-            )
-        else:
-            reason = check_fs_segment(argv, base_cwd=seg_cwd)
+            # Declarative policy checks on normalized segment and path operands
+            norm_seg = shlex.join(argv)
+            pol_cmd_dec = evaluate_policy_command_segment(norm_seg, policy)
+            best_decision = _merge_decision(best_decision, pol_cmd_dec)
+            if best_decision[0] == "deny":
+                return best_decision
 
-        if reason:
-            return "deny", reason
+            if binary in SHELL_READ_BINARIES or binary in SHELL_MUTATE_BINARIES:
+                for tok in argv[1:]:
+                    if tok.startswith("-"):
+                        continue
+                    pol_path_dec = evaluate_policy_path(tok, seg_cwd, policy)
+                    best_decision = _merge_decision(best_decision, pol_path_dec)
+                    if best_decision[0] == "deny":
+                        return best_decision
 
-    return "allow", ""
+    return best_decision
 
 
 DIRECT_MCP_CTX_EXEC_RE = re.compile(r"(?:^|[_-])ctx_execute$")
@@ -954,25 +2007,40 @@ DIRECT_MCP_CTX_BATCH_RE = re.compile(r"(?:^|[_-])ctx_batch$")
 DIRECT_MCP_TOOL_RE = re.compile(r"^(?:mcp__|.*(?:^|[_-])(?:ctx_execute|ctx_batch|ctx_index|ctx_search|ctx_stats)$)")
 
 
-def _inspect_mcp_payload(mcp_tool: str, mcp_args: object, default_cwd: str | None = None) -> tuple[str, str]:
+def _inspect_mcp_payload(
+    mcp_tool: str,
+    mcp_args: object,
+    default_cwd: str | None = None,
+    policy: Optional[EffectivePolicy] = None,
+) -> tuple[str, str]:
     if not isinstance(mcp_args, dict):
         return "allow", ""
 
+    best: tuple[str, str] = ("allow", "")
     for key in MCP_PATH_ARG_KEYS:
         val = mcp_args.get(key)
-        if isinstance(val, str) and is_sensitive_secret_path(val, base_cwd=default_cwd):
-            return "deny", f"MCP tool '{mcp_tool}' reading sensitive credential path '{val}' is blocked by global harness."
+        if isinstance(val, str):
+            if is_sensitive_secret_path(val, base_cwd=default_cwd):
+                return "deny", f"MCP tool '{mcp_tool}' reading sensitive credential path '{val}' is blocked by global harness."
+            best = _merge_decision(best, evaluate_policy_path(val, default_cwd, policy))
+            if best[0] == "deny":
+                return best
 
     if DIRECT_MCP_CTX_EXEC_RE.search(mcp_tool):
         code = mcp_args.get("code")
         lang = str(mcp_args.get("language") or "").strip().lower()
         if isinstance(code, str):
             if lang in SHELL_LANGUAGES:
-                dec, reason = evaluate_command(code, default_cwd=default_cwd)
-                if dec != "allow":
-                    return dec, reason
+                best = _merge_decision(
+                    best,
+                    evaluate_command(code, default_cwd=default_cwd, policy=policy, policy_loaded=True),
+                )
+                if best[0] == "deny":
+                    return best
             if contains_inline_secret_reference(code, base_cwd=default_cwd):
                 return "deny", "MCP ctx_execute code referencing sensitive credential path is blocked by global harness."
+            if contains_inline_protected_policy_mutation(code, base_cwd=default_cwd):
+                return "deny", "MCP ctx_execute code mutating protected policy file is blocked by global harness."
             if os.environ.get("HFY_ALLOW_HARNESS_EDIT") != "1" and contains_inline_protected_harness_mutation(
                 code, base_cwd=default_cwd
             ):
@@ -984,17 +2052,45 @@ def _inspect_mcp_payload(mcp_tool: str, mcp_args: object, default_cwd: str | Non
                 cmd_str = cmd if isinstance(cmd, str) else (cmd.get("command") if isinstance(cmd, dict) else None)
                 if not isinstance(cmd_str, str):
                     return "deny", "MCP ctx_batch command entry has unsupported format; failing closed."
-                dec, reason = evaluate_command(cmd_str, default_cwd=default_cwd)
-                if dec != "allow":
-                    return dec, reason
+                best = _merge_decision(
+                    best,
+                    evaluate_command(cmd_str, default_cwd=default_cwd, policy=policy, policy_loaded=True),
+                )
+                if best[0] == "deny":
+                    return best
 
-    return "allow", ""
+    return best
 
 
-def check_mcp_tool_call(tool_args: dict, default_cwd: str | None = None) -> tuple[str, str]:
+def check_mcp_tool_call(
+    tool_args: dict,
+    default_cwd: str | None = None,
+    policy: Optional[EffectivePolicy] = None,
+) -> tuple[str, str]:
     mcp_tool = str(tool_args.get("ToolName") or "")
     mcp_args = tool_args.get("Arguments")
-    return _inspect_mcp_payload(mcp_tool, mcp_args, default_cwd=default_cwd)
+    return _inspect_mcp_payload(mcp_tool, mcp_args, default_cwd=default_cwd, policy=policy)
+
+
+def is_protected_policy_target(file_path: str, base_cwd: str | None = None) -> bool:
+    if not file_path or not file_path.strip():
+        return False
+    resolved = _normalize_candidate_path(file_path.strip(), base_cwd=base_cwd)
+    if resolved.name in REPO_POLICY_FILENAMES:
+        return True
+    env_pol = os.environ.get("HFY_POLICY_FILE", "").strip()
+    if env_pol:
+        env_resolved = Path(env_pol).expanduser().resolve(strict=False)
+        if resolved == env_resolved:
+            return True
+    home = Path.home().resolve(strict=False)
+    xdg_config = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config")).resolve(strict=False)
+    policy_root = (xdg_config / "agent-harness-kit").resolve(strict=False)
+    if (policy_root == resolved or policy_root in resolved.parents) and (
+        resolved.name in POLICY_FILENAMES or resolved.name.startswith("policy.")
+    ):
+        return True
+    return False
 
 
 def is_protected_harness_target(file_path: str, base_cwd: str | None = None) -> bool:
@@ -1118,11 +2214,17 @@ def _run_main(cli_args: list[str]) -> int:
         )
     )
 
+    policy, policy_err = load_effective_policy(default_cwd=default_cwd)
+    if policy_err:
+        return emit(tc.protocol, "deny", policy_err)
+
     if tc.tool_name in FILE_READ_TOOLS or tc.tool_name in FILE_WRITE_TOOLS:
         if tc.file_path and is_sensitive_secret_path(tc.file_path, base_cwd=default_cwd):
             return emit(tc.protocol, "deny", f"Accessing sensitive secret file '{tc.file_path}' is blocked by global harness.")
 
     if tc.tool_name in FILE_WRITE_TOOLS:
+        if tc.file_path and is_protected_policy_target(tc.file_path, base_cwd=default_cwd):
+            return emit(tc.protocol, "deny", f"Protected policy file '{tc.file_path}' cannot be modified by an agent.")
         protect_enabled = (
             os.environ.get("HFY_PROTECT_HARNESS") == "1"
             or os.environ.get("HFY_ALLOW_HARNESS_EDIT") != "1"
@@ -1130,12 +2232,17 @@ def _run_main(cli_args: list[str]) -> int:
         if protect_enabled and is_protected_harness_target(tc.file_path, base_cwd=default_cwd):
             return emit(tc.protocol, "deny", f"Protected harness file '{tc.file_path}' cannot be modified by an agent.")
 
+    if tc.tool_name in FILE_READ_TOOLS or tc.tool_name in FILE_WRITE_TOOLS:
+        pol_dec, pol_reason = evaluate_policy_path(tc.file_path, default_cwd, policy)
+        if pol_dec != "allow":
+            return emit(tc.protocol, pol_dec, pol_reason)
+
     if tc.tool_name == "call_mcp_tool":
-        decision, reason = check_mcp_tool_call(tc.raw_args, default_cwd=default_cwd)
+        decision, reason = check_mcp_tool_call(tc.raw_args, default_cwd=default_cwd, policy=policy)
         return emit(tc.protocol, decision, reason)
 
     if DIRECT_MCP_TOOL_RE.match(tc.tool_name):
-        decision, reason = _inspect_mcp_payload(tc.tool_name, tc.raw_args, default_cwd=default_cwd)
+        decision, reason = _inspect_mcp_payload(tc.tool_name, tc.raw_args, default_cwd=default_cwd, policy=policy)
         return emit(tc.protocol, decision, reason)
 
     if tc.tool_name not in SHELL_TOOL_NAMES:
@@ -1144,7 +2251,7 @@ def _run_main(cli_args: list[str]) -> int:
     if tc.command == "__INVALID__":
         return emit(tc.protocol, "deny", "Invalid command argument type.")
 
-    decision, reason = evaluate_command(tc.command, default_cwd=default_cwd)
+    decision, reason = evaluate_command(tc.command, default_cwd=default_cwd, policy=policy, policy_loaded=True)
     return emit(tc.protocol, decision, reason)
 
 

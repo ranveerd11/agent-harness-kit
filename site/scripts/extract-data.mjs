@@ -192,11 +192,31 @@ function countTests() {
   return { suites: files.length, tests: testCount };
 }
 
+function countTargetsFromInstaller() {
+  const raw = readText('install.sh');
+  const m = raw.match(/VALID_TARGETS\s*=\s*\(([^)]+)\)/);
+  if (!m) throw new Error('Could not find VALID_TARGETS in install.sh');
+  const items = m[1].match(/"[^"]+"/g) || [];
+  if (items.length === 0) throw new Error('Empty VALID_TARGETS in install.sh');
+  return items.length;
+}
+
+function countScrubberPatterns() {
+  const raw = readText('core/scripts/post-tool-secret-scrubber.py');
+  const blockMatch = raw.match(/SECRET_PATTERNS[^=]*=\s*\(([\s\S]*?)\n\)/);
+  if (!blockMatch) throw new Error('Could not find SECRET_PATTERNS in post-tool-secret-scrubber.py');
+  const matches = blockMatch[1].match(/re\.compile\(/g) || [];
+  // +1 for linear PEM block scanner + 1 for .env secret line scrubber
+  return matches.length + 2;
+}
+
 const versions = parseVersionsLock();
 const attributionPatterns = parseAttributionPatterns();
 const skills = extractSkills();
 const rules = extractRules();
 const testStats = countTests();
+const targetCount = countTargetsFromInstaller();
+const scrubberPatternCount = countScrubberPatterns();
 const modelsByTarget = {
   'claude-code': parseModelsEnv('core/harness/models.claude.env'),
   antigravity: parseModelsEnv('core/harness/models.agy.env'),
@@ -229,8 +249,8 @@ export const REPO_STATS = ${JSON.stringify(
     testSuites: testStats.suites,
     testCases: testStats.tests,
     attributionPatternCount: attributionPatterns.length,
-    scrubberPatternCount: 13,
-    targetCount: 5,
+    scrubberPatternCount,
+    targetCount,
   },
   null,
   2

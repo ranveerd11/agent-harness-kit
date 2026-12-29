@@ -1,0 +1,154 @@
+"""Thin zero-dependency stdlib CLI entrypoint for agent-harness-kit.
+
+Supports:
+  harness-kit install [--target ...] [--dry-run] [--install-mcp] [--install-context-mode]
+  harness-kit uninstall [--target ...] [--dry-run]
+  harness-kit verify [--target ...] [--skip-live] [--skip-tests]
+  harness-kit doctor [--target ...]
+  harness-kit init-repo [--target ...] [--dry-run] [project_path]
+  harness-kit --version
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
+
+from harness_kit import __version__
+
+
+def _is_valid_bundle(candidate: Path) -> bool:
+    return (
+        candidate.is_dir()
+        and (candidate / "install.sh").is_file()
+        and (candidate / "versions.lock").is_file()
+        and (candidate / "core").is_dir()
+        and (candidate / "targets").is_dir()
+    )
+
+
+def resolve_bundle_root() -> Optional[Path]:
+    """Resolve the trusted bundle root in strict order (never consulting CWD):
+    1. Explicit HARNESS_KIT_BUNDLE_ROOT override (must pass bundle check).
+    2. Packaged wheel bundle at harness_kit/_bundle/.
+    3. Source checkout parent directory (only when pyproject.toml names agent-harness-kit).
+    """
+    env_override = os.environ.get("HARNESS_KIT_BUNDLE_ROOT", "").strip()
+    if env_override:
+        cand = Path(env_override).expanduser().resolve(strict=False)
+        return cand if _is_valid_bundle(cand) else None
+
+    pkg_dir = Path(__file__).resolve().parent
+    bundled = pkg_dir / "_bundle"
+    if _is_valid_bundle(bundled):
+        return bundled
+
+    checkout = pkg_dir.parent
+    pyproject = checkout / "pyproject.toml"
+    if pyproject.is_file() and _is_valid_bundle(checkout):
+        try:
+            if 'name = "agent-harness-kit"' in pyproject.read_text(encoding="utf-8"):
+                return checkout
+        except OSError:
+            pass
+    return None
+
+
+def _run_bash_script(script_path: Path, args: list[str]) -> int:
+    if not script_path.is_file():
+        sys.stderr.write(f"Error: Required script missing in bundle: {script_path}\n")
+        return 2
+    proc = subprocess.run(["bash", str(script_path), *args], check=False)
+    return proc.returncode
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="harness-kit",
+        description="Provision and verify fail-closed safety guardrails across AI coding harnesses.",
+    )
+    parser.add_argument("--version", action="version", version=f"agent-harness-kit {__version__}")
+    sub = parser.add_subparsers(dest="subcommand")
+
+    p_inst = sub.add_parser("install", help="Install or update harness guardrails for target(s).")
+    p_inst.add_argument("--target", default="auto", help="Target name(s), comma-separated, all, or auto.")
+    p_inst.add_argument("--dry-run", action="store_true", help="Preview changes without writing files.")
+    p_inst.add_argument("--install-mcp", action="store_true", help="Register pinned MCP servers.")
+    p_inst.add_argument("--install-context-mode", action="store_true", help="Run context-mode setup where supported.")
+
+    p_uninst = sub.add_parser("uninstall", help="Remove manifest-managed harness files and hooks.")
+    p_uninst.add_argument("--target", default="auto", help="Target name(s), comma-separated, all, or auto.")
+    p_uninst.add_argument("--dry-run", action="store_true", help="Preview removals without modifying files.")
+
+    p_ver = sub.add_parser("verify", help="Run machine verification and fail-closed probes.")
+    p_ver.add_argument("--target", default="auto", help="Target name(s), comma-separated, all, or auto.")
+    p_ver.add_argument("--skip-live", action="store_true", help="Skip live model/bridge validation.")
+    p_ver.add_argument("--skip-tests", action="store_true", help="Skip pytest suite.")
+
+    p_doc = sub.add_parser("doctor", help="Fast health check of installed targets and guardrails.")
+    p_doc.add_argument("--target", default="auto", help="Target name(s), comma-separated, all, or auto.")
+
+    p_init = sub.add_parser("init-repo", help="Bootstrap AGENTS.md and git commit-msg guard in a repository.")
+    p_init.add_argument("--target", default="universal", help="Target profile for project bootstrap.")
+    p_init.add_argument("--dry-run", action="store_true", help="Preview repo setup without modifying files.")
+    p_init.add_argument("project_path", nargs="?", default=".", help="Path to target repository (default: '.').")
+
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = _build_parser()
+    ns = parser.parse_args(argv)
+    if not ns.subcommand:
+        parser.print_help()
+        return 0
+
+    root = resolve_bundle_root()
+    if root is None:
+        sys.stderr.write("Error: Could not locate a valid agent-harness-kit bundle root; failing closed.\n")
+        return 2
+
+    if ns.subcommand == "install":
+        args = ["--target", ns.target]
+        if ns.dry_run:
+            args.append("--dry-run")
+        if ns.install_mcp:
+            args.append("--install-mcp")
+        if ns.install_context_mode:
+            args.append("--install-context-mode")
+        return _run_bash_script(root / "install.sh", args)
+
+    if ns.subcommand == "uninstall":
+        args = ["--target", ns.target, "--uninstall"]
+        if ns.dry_run:
+            args.append("--dry-run")
+        return _run_bash_script(root / "install.sh", args)
+
+    if ns.subcommand == "verify":
+        args = ["--target", ns.target]
+        if ns.skip_live:
+            args.append("--skip-live")
+        if ns.skip_tests:
+            args.append("--skip-tests")
+        return _run_bash_script(root / "verify-machine.sh", args)
+
+    if ns.subcommand == "doctor":
+        return _run_bash_script(root / "verify-machine.sh", ["--target", ns.target, "--skip-tests", "--skip-live"])
+
+    if ns.subcommand == "init-repo":
+        args = ["--target", ns.target]
+        if ns.dry_run:
+            args.append("--dry-run")
+        args.append(ns.project_path)
+        return _run_bash_script(root / "core" / "templates" / "setup-project.sh", args)
+
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

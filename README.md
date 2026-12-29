@@ -37,25 +37,50 @@ AI coding agents are fast, but unconstrained tool loops can leak secrets, run de
 
 ### Protected Out of the Box
 
-- **Destructive commands**: Blocks `git push --force` / `-f` / `--mirror` / `--delete`, `git reset --hard`, `git clean -f`, `git commit --no-verify`, `rm -rf /` or `$HOME`, `eval`, and parser-evasion tricks (multi-line smuggling, mid-word `#`, `env`/`sudo`/`bash -c` wrappers).
-- **Secret exposure**: Blocks file and shell reads targeting `.env` / `.env.*` (while allowing `.env.example`, `.env.sample`, `.env.template`, `.env.test`, `.env.dist`), `~/.ssh`, `~/.aws`, `~/.gnupg`, private keys, `.netrc`, `.npmrc`, and `.pypirc`.
-- **Harness self-tampering**: Blocks agent edits, mutating shell commands, and redirections targeting guard scripts, patterns, plugins, or hook configs across all 5 harness roots.
+- **Destructive commands & pipe-to-shell**: Blocks `git push --force` / `-f` / `--mirror` / `--delete`, `git reset --hard`, `git clean -f`, `git commit --no-verify`, `rm -rf /` or `$HOME`, `eval`, remote pipe-to-shell (`curl ... | sh`, `wget -O- ... | zsh`, `base64 -d | sh`, `bash <(curl ...)`), and parser-evasion tricks (multi-line smuggling, mid-word `#`, `env`/`sudo`/`bash -c` wrappers).
+- **Secret exposure**: Blocks file and shell reads targeting `.env` / `.env.*` (while allowing `.env.example`, `.env.sample`, `.env.template`, `.env.test`, `.env.dist`), `~/.ssh`, `~/.aws`, `~/.gnupg`, private keys, `.netrc`, `.npmrc`, and `.pypirc`, paired with fail-open `PostToolUse` secret redaction across Claude Code, Antigravity CLI, and Grok Build.
+- **Declarative Policy (`policy.yaml` / `.toml` / `.json`)**: Add custom `deny` / `ask` rules and repo-local `.harness-policy.*` files with strict monotonicity (repo policies can only tighten, never weaken global rules). See [docs/policy.md](docs/policy.md).
+- **Harness self-tampering**: Blocks agent edits, mutating shell commands, and redirections targeting guard scripts, patterns, policy files, manifests, plugins, or hook configs across all 7 harness roots and repo `.github/hooks/agent-harness-guard.json`.
 - **Read-only subagent RBAC**: Child scouts and advisors run with `HFY_TIER_DEPTH=1` and `HFY_TIER_ROLE=scout|advisor`, mechanically denying non-read-only tools and preventing recursive dispatch loops.
 - **Clean commit & PR hygiene**: Blocks forbidden tool attribution in `git commit`, `gh pr/issue`, and repo-local Git `commit-msg` hooks.
 
 ## Supported Harnesses & Control Surfaces
 
+See [docs/harnesses.md](docs/harnesses.md) for the full Control-Plane Adapter Contract.
+
 | Target | Config Root | Status | Primary Safety Boundary + Kit Guard |
 |---|---|---|---|
-| **Claude Code** (`claude-code`) | `~/.claude/` | Stable | `settings.json` `PreToolUse` (`.*`) fail-closed wrapper + `permissions.deny` |
+| **Claude Code** (`claude-code`) | `~/.claude/` | Stable | `settings.json` `PreToolUse` (`.*`) fail-closed wrapper + fail-open `PostToolUse` secret scrubber + `permissions.deny` |
 | **Antigravity CLI** (`antigravity`) | `~/.gemini/config/` | Stable | `hooks.json` `PreToolUse` (`*`) fail-closed wrapper + fail-open `PostToolUse` secret scrubber |
-| **OpenAI Codex CLI** (`codex`) | `${CODEX_HOME:-~/.codex}/` | Stable | Codex native sandbox (`config.toml` managed block) + `--check-cmd` / Git `commit-msg` hook |
+| **OpenAI Codex CLI** (`codex`) | `${CODEX_HOME:-~/.codex}/` | Stable | Native `PreToolUse` (`hooks.json`, `exit 2`, approve via `/hooks`) + Codex sandbox (`config.toml`) + `commit-msg` hook |
 | **OpenCode** (`opencode`) | `${XDG_CONFIG_HOME:-~/.config}/opencode/` | Stable | OpenCode `permission.bash` rules + native TS `tool.execute.before` fail-closed plugin |
-| **T3 Code** (`t3code`) | `${T3CODE_HOME:-~/.t3code}/` | Experimental | Control-plane bridge (read-only toward local CLIs) + portable `AGENTS.md` + Git `commit-msg` hook |
+| **Grok Build** (`grok-build`, alias `cursor`) | `${GROK_HOME:-~/.grok}/` & `~/.cursor/` | Stable | TUI (`~/.grok/hooks/agent-harness-guard.json`) + Desktop (`~/.cursor/hooks.json`) with `"failClosed": true` & `exit 2` + `PostToolUse` scrubber |
+| **GitHub Copilot** (`copilot`) | `${COPILOT_HOME:-~/.copilot}/` & `.github/hooks/` | Stable | User + repo `preToolUse` (`version: 1`, `"bash"` key, `"failClosed": true`) + `.github/copilot-instructions.md` |
+| **T3 Code** (`t3code`) | `${T3CODE_HOME:-~/.t3code}/` | Stable | Control-plane bridge (`t3code-bridge.sh status --json` SHA-256 drift detection across all 7 targets) + `AGENTS.md` + `commit-msg` hook |
 
-## Quickstart (~2 Minutes)
+## Quickstart (~10 Seconds)
 
-### 1. Prerequisites
+### Option A: Zero-Clone CLI (`uvx` / `pipx` / Homebrew)
+
+```bash
+# Zero-clone via uvx:
+uvx agent-harness-kit install --target auto
+uvx agent-harness-kit doctor --target auto
+
+# Or install persistently via pipx:
+pipx install agent-harness-kit
+harness-kit install --target auto
+harness-kit init-repo --target universal .
+
+# Or via Homebrew (from HEAD):
+brew install --HEAD packaging/homebrew/agent-harness-kit.rb
+```
+
+> **AAIF Skill (`skills.sh`)**: You can also install the standalone Tier-0 guard skill via `npx skills add ranveerd11/agent-harness-kit --skill fail-closed-agent-guard` (note: `skills.sh` fetches the latest unpinned skill over the network; prefer `uvx`/`pipx` or a pinned Git checkout for air-gapped or pinned-SHA setups).
+
+### Option B: Clone & Provision
+
+#### 1. Prerequisites
 
 - **Python >= 3.9** (zero external runtime dependencies for `install.sh` and `global-harness-guard.py`)
 - **Git** and **Bash >= 3.2** (works on stock macOS, Ubuntu/Debian, Fedora, Arch, and WSL2)

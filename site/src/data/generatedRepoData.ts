@@ -23,11 +23,11 @@ export const PINNED_VERSIONS = {
 export const REPO_STATS = {
   "skillCount": 20,
   "ruleCount": 2,
-  "testSuites": 7,
-  "testCases": 41,
+  "testSuites": 10,
+  "testCases": 71,
   "attributionPatternCount": 12,
-  "scrubberPatternCount": 13,
-  "targetCount": 5
+  "scrubberPatternCount": 21,
+  "targetCount": 7
 } as const;
 
 export const ATTRIBUTION_PATTERN_STRINGS: readonly string[] = [

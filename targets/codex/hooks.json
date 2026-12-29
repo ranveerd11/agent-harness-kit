@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v python3 >/dev/null 2>&1 || { echo 'python3 missing; failing closed' >&2; exit 2; }; if [ -f \"${CODEX_HOME:-$HOME/.codex}/scripts/global-harness-guard.py\" ]; then python3 \"${CODEX_HOME:-$HOME/.codex}/scripts/global-harness-guard.py\" --protocol codex; else echo 'global-harness-guard.py missing; failing closed' >&2; exit 2; fi",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

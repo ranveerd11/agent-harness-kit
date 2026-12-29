@@ -33,6 +33,9 @@ HARNESS_ROOT_RELDIRS = (
     ".codex",
     ".config/opencode",
     ".t3code",
+    ".grok",
+    ".cursor",
+    ".copilot",
 )
 
 READ_ONLY_ALLOWED_TOOLS = frozenset(
@@ -59,11 +62,25 @@ READ_ONLY_ALLOWED_TOOLS = frozenset(
     }
 )
 
-FILE_READ_TOOLS = frozenset({"read_file", "Read", "read"})
+FILE_READ_TOOLS = frozenset({"read_file", "Read", "read", "view", "view_file"})
 FILE_WRITE_TOOLS = frozenset(
-    {"write_file", "edit_file", "Write", "Edit", "MultiEdit", "NotebookEdit", "write", "edit", "patch", "multiedit"}
+    {
+        "write_file",
+        "edit_file",
+        "Write",
+        "Edit",
+        "MultiEdit",
+        "NotebookEdit",
+        "write",
+        "edit",
+        "patch",
+        "multiedit",
+        "create",
+        "create_file",
+        "str_replace_editor",
+    }
 )
-SHELL_TOOL_NAMES = frozenset({"run_command", "Bash", "bash", "shell"})
+SHELL_TOOL_NAMES = frozenset({"run_command", "Bash", "bash", "shell", "Shell", "run_in_terminal", "beforeShellExecution"})
 
 PROTECTED_HARNESS_FILENAMES = frozenset(
     {
@@ -89,6 +106,9 @@ PROTECTED_HARNESS_FILENAMES = frozenset(
         "open_source_contributor.md",
         "settings.json",
         "hooks.json",
+        "agent-harness-guard.json",
+        "trusted_folders.toml",
+        ".harness-manifest.json",
         "config.json",
         "mcp_config.json",
         "config.toml",
@@ -313,7 +333,7 @@ def contains_inline_protected_harness_mutation(code: str, base_cwd: str | None =
     return False
 
 
-def emit(protocol: str, decision: str, reason: str = "") -> int:
+def emit(protocol: str, decision: str, reason: str = "", *, is_error: bool = False) -> int:
     if protocol == "claude":
         if decision in {"deny", "ask"}:
             payload = {
@@ -324,7 +344,7 @@ def emit(protocol: str, decision: str, reason: str = "") -> int:
                 }
             }
             sys.stdout.write(json.dumps(payload) + "\n")
-            return 0
+            return 2 if is_error else 0
         sys.stdout.write("{}\n")
         return 0
 
@@ -336,6 +356,30 @@ def emit(protocol: str, decision: str, reason: str = "") -> int:
             mapped_reason = f"Requires approval: {mapped_reason}"
         elif not mapped_reason:
             mapped_reason = "Requires approval: blocked by global harness safety gate."
+
+    if protocol == "codex":
+        if mapped_decision == "deny":
+            sys.stderr.write((mapped_reason or "Blocked by global harness safety gate.") + "\n")
+            return 2
+        sys.stdout.write("{}\n")
+        return 0
+
+    if protocol == "grok":
+        out_grok: dict[str, str] = {"decision": mapped_decision}
+        if mapped_reason:
+            out_grok["reason"] = mapped_reason
+        sys.stdout.write(json.dumps(out_grok) + "\n")
+        if mapped_decision == "deny":
+            sys.stderr.write((mapped_reason or "Blocked by global harness safety gate.") + "\n")
+            return 2
+        return 0
+
+    if protocol == "copilot":
+        out_cop: dict[str, str] = {"permissionDecision": mapped_decision}
+        if mapped_decision == "deny":
+            out_cop["permissionDecisionReason"] = mapped_reason or "Blocked by global harness safety gate."
+        sys.stdout.write(json.dumps(out_cop) + "\n")
+        return 2 if is_error else 0
 
     payload_agy: dict[str, str] = {"decision": mapped_decision}
     if mapped_reason:
@@ -2097,14 +2141,20 @@ def is_protected_harness_target(file_path: str, base_cwd: str | None = None) -> 
     if not file_path or not file_path.strip():
         return False
     resolved = _normalize_candidate_path(file_path.strip(), base_cwd=base_cwd)
+    # Protect repo-level Copilot hooks (.github/hooks/agent-harness-guard.json)
+    if resolved.name == "agent-harness-guard.json" and resolved.parent.name == "hooks" and resolved.parent.parent.name == ".github":
+        return True
     home = Path.home().resolve(strict=False)
     xdg_config = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config")).resolve(strict=False)
     protected_roots = [
         (home / ".claude").resolve(strict=False),
         (home / ".gemini" / "config").resolve(strict=False),
-        (home / ".codex").resolve(strict=False),
+        Path(os.environ.get("CODEX_HOME") or (home / ".codex")).expanduser().resolve(strict=False),
         (xdg_config / "opencode").resolve(strict=False),
-        (home / ".t3code").resolve(strict=False),
+        Path(os.environ.get("T3CODE_HOME") or (home / ".t3code")).expanduser().resolve(strict=False),
+        Path(os.environ.get("GROK_HOME") or (home / ".grok")).expanduser().resolve(strict=False),
+        (home / ".cursor").resolve(strict=False),
+        Path(os.environ.get("COPILOT_HOME") or (home / ".copilot")).expanduser().resolve(strict=False),
     ]
     harness_root_env = os.environ.get("HARNESS_ROOT", "").strip()
     if harness_root_env:
@@ -2142,13 +2192,86 @@ def _extract_file_path(args: dict) -> str:
     return ""
 
 
-def parse_tool_call(payload: dict) -> ToolCall | None:
+def _parse_protocol_flag(cli_args: list[str]) -> tuple[Optional[str], list[str]]:
+    proto: Optional[str] = None
+    rest: list[str] = []
+    idx = 0
+    while idx < len(cli_args):
+        tok = cli_args[idx]
+        if tok == "--protocol" and idx + 1 < len(cli_args):
+            proto = cli_args[idx + 1].strip().lower()
+            idx += 2
+            continue
+        if tok.startswith("--protocol="):
+            proto = tok.split("=", 1)[1].strip().lower()
+            idx += 1
+            continue
+        rest.append(tok)
+        idx += 1
+    return proto, rest
+
+
+def parse_tool_call(payload: dict, explicit_protocol: Optional[str] = None) -> ToolCall | None:
+    if explicit_protocol == "copilot" or ("toolName" in payload and "toolArgs" in payload):
+        raw_ta = payload.get("toolArgs")
+        if isinstance(raw_ta, str):
+            try:
+                parsed_ta = json.loads(raw_ta)
+            except json.JSONDecodeError:
+                return None
+            if not isinstance(parsed_ta, dict):
+                return None
+            args = parsed_ta
+        elif isinstance(raw_ta, dict):
+            args = raw_ta
+        else:
+            return None
+        cmd = args.get("command")
+        if cmd is None:
+            cmd = args.get("cmd")
+        return ToolCall(
+            protocol="copilot",
+            tool_name=str(payload.get("toolName") or ""),
+            command=cmd if isinstance(cmd, str) else ("" if cmd is None else "__INVALID__"),
+            file_path=_extract_file_path(args),
+            raw_args=args,
+        )
+
+    if explicit_protocol == "grok" or payload.get("hookEventName") == "beforeShellExecution" or (
+        "toolName" in payload and "toolInput" in payload
+    ):
+        ev = str(payload.get("hookEventName") or "")
+        if ev == "beforeShellExecution" or ("command" in payload and "toolName" not in payload and "tool_name" not in payload):
+            cmd = payload.get("command")
+            return ToolCall(
+                protocol="grok",
+                tool_name="beforeShellExecution",
+                command=cmd if isinstance(cmd, str) else "__INVALID__",
+                file_path="",
+                raw_args=payload,
+            )
+        t_name = str(payload.get("toolName") or payload.get("tool_name") or "")
+        raw_in = payload.get("toolInput")
+        if raw_in is None:
+            raw_in = payload.get("tool_input")
+        args = raw_in if isinstance(raw_in, dict) else {}
+        cmd = args.get("command")
+        if cmd is None:
+            cmd = args.get("CommandLine")
+        return ToolCall(
+            protocol="grok",
+            tool_name=t_name,
+            command=cmd if isinstance(cmd, str) else ("" if cmd is None else "__INVALID__"),
+            file_path=_extract_file_path(args),
+            raw_args=args,
+        )
+
     if "toolCall" in payload and isinstance(payload["toolCall"], dict):
         tc = payload["toolCall"]
         args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
         cmd = args.get("CommandLine")
         return ToolCall(
-            protocol="agy",
+            protocol=explicit_protocol or "agy",
             tool_name=str(tc.get("name") or ""),
             command=cmd if isinstance(cmd, str) else ("" if cmd is None else "__INVALID__"),
             file_path=_extract_file_path(args),
@@ -2157,8 +2280,9 @@ def parse_tool_call(payload: dict) -> ToolCall | None:
     if "tool_name" in payload:
         args = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
         cmd = args.get("command")
+        proto = explicit_protocol if explicit_protocol in {"claude", "codex", "grok"} else "claude"
         return ToolCall(
-            protocol="claude",
+            protocol=proto,
             tool_name=str(payload.get("tool_name") or ""),
             command=cmd if isinstance(cmd, str) else ("" if cmd is None else "__INVALID__"),
             file_path=_extract_file_path(args),
@@ -2178,26 +2302,28 @@ def parse_tool_call(payload: dict) -> ToolCall | None:
 
 
 def _run_main(cli_args: list[str]) -> int:
-    if len(cli_args) == 2 and cli_args[0] == "--commit-msg":
-        return check_commit_msg_file(Path(cli_args[1]))
-    if len(cli_args) == 2 and cli_args[0] == "--check-cmd":
-        decision, reason = evaluate_command(cli_args[1])
+    explicit_proto, rest_args = _parse_protocol_flag(cli_args)
+    if len(rest_args) == 2 and rest_args[0] == "--commit-msg":
+        return check_commit_msg_file(Path(rest_args[1]))
+    if len(rest_args) == 2 and rest_args[0] == "--check-cmd":
+        decision, reason = evaluate_command(rest_args[1])
         if decision == "allow":
             return 0
         sys.stderr.write(f"Blocked by global harness: {reason}\n")
         return 1
 
+    err_proto = explicit_proto or "agy"
     raw_stdin = sys.stdin.read()
     try:
         payload = json.loads(raw_stdin)
         if not isinstance(payload, dict):
-            return emit("agy", "deny", "Invalid hook payload root type.")
+            return emit(err_proto, "deny", "Invalid hook payload root type.", is_error=True)
     except json.JSONDecodeError:
-        return emit("agy", "deny", "Malformed JSON stdin payload rejected by global safety gate.")
+        return emit(err_proto, "deny", "Malformed JSON stdin payload rejected by global safety gate.", is_error=True)
 
-    tc = parse_tool_call(payload)
+    tc = parse_tool_call(payload, explicit_protocol=explicit_proto)
     if tc is None:
-        return emit("agy", "deny", "Unrecognized hook payload schema rejected by global safety gate.")
+        return emit(err_proto, "deny", "Unrecognized or invalid hook payload schema rejected by global safety gate.", is_error=(err_proto != "copilot"))
 
     tier_role = os.environ.get("HFY_TIER_ROLE", "").strip().lower()
     if tier_role in {"scout", "advisor"} and tc.tool_name not in READ_ONLY_ALLOWED_TOOLS:
@@ -2208,9 +2334,13 @@ def _run_main(cli_args: list[str]) -> int:
         payload.get("cwd")
         if isinstance(payload.get("cwd"), str) and payload.get("cwd")
         else (
-            workspaces[0]
-            if (isinstance(workspaces, list) and workspaces and isinstance(workspaces[0], str))
-            else os.getcwd()
+            payload.get("workingDirectory")
+            if isinstance(payload.get("workingDirectory"), str) and payload.get("workingDirectory")
+            else (
+                workspaces[0]
+                if (isinstance(workspaces, list) and workspaces and isinstance(workspaces[0], str))
+                else os.getcwd()
+            )
         )
     )
 

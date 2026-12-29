@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "command": "command -v python3 >/dev/null 2>&1 || { echo 'python3 missing; failing closed' >&2; exit 2; }; if [ -f \"${GROK_HOME:-$HOME/.grok}/scripts/global-harness-guard.py\" ]; then python3 \"${GROK_HOME:-$HOME/.grok}/scripts/global-harness-guard.py\" --protocol grok; else echo 'global-harness-guard.py missing; failing closed' >&2; exit 2; fi",
+        "failClosed": true,
+        "timeout": 10
+      }
+    ],
+    "beforeShellExecution": [
+      {
+        "command": "command -v python3 >/dev/null 2>&1 || { echo 'python3 missing; failing closed' >&2; exit 2; }; if [ -f \"${GROK_HOME:-$HOME/.grok}/scripts/global-harness-guard.py\" ]; then python3 \"${GROK_HOME:-$HOME/.grok}/scripts/global-harness-guard.py\" --protocol grok; else echo 'global-harness-guard.py missing; failing closed' >&2; exit 2; fi",
+        "failClosed": true,
+        "timeout": 10
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "if command -v python3 >/dev/null 2>&1 && [ -f \"${GROK_HOME:-$HOME/.grok}/scripts/post-tool-secret-scrubber.py\" ]; then out=$(python3 \"${GROK_HOME:-$HOME/.grok}/scripts/post-tool-secret-scrubber.py\" --protocol grok 2>/dev/null) && [ -n \"$out\" ] && printf '%s\\n' \"$out\" || printf '{}\\n'; else printf '{}\\n'; fi",
+        "failClosed": false,
+        "timeout": 10
+      }
+    ]
+  }
+}

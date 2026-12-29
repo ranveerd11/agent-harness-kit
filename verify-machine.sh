@@ -43,7 +43,8 @@ import os
 import sys
 from pathlib import Path
 
-VALID = ("claude-code", "antigravity", "codex", "opencode", "t3code")
+VALID = ("claude-code", "antigravity", "codex", "opencode", "t3code", "grok-build", "copilot")
+ALIASES = {"cursor": "grok-build"}
 home = Path.home().resolve()
 
 def target_root(t: str) -> Path:
@@ -58,6 +59,10 @@ def target_root(t: str) -> Path:
         return Path(xdg).expanduser() / "opencode"
     if t == "t3code":
         return Path(os.environ.get("T3CODE_HOME") or (home / ".t3code")).expanduser()
+    if t == "grok-build":
+        return Path(os.environ.get("GROK_HOME") or (home / ".grok")).expanduser()
+    if t == "copilot":
+        return Path(os.environ.get("COPILOT_HOME") or (home / ".copilot")).expanduser()
     raise ValueError(t)
 
 tokens = [tok.strip() for tok in sys.argv[1].split(",") if tok.strip()]
@@ -66,7 +71,8 @@ if not tokens:
     sys.exit(2)
 
 resolved: list[str] = []
-for tok in tokens:
+for raw_tok in tokens:
+    tok = ALIASES.get(raw_tok, raw_tok)
     if tok == "all":
         for t in VALID:
             if t not in resolved:
@@ -83,7 +89,7 @@ for tok in tokens:
         if tok not in resolved:
             resolved.append(tok)
     else:
-        sys.stderr.write(f"Error: Unsupported --target '{tok}'\n")
+        sys.stderr.write(f"Error: Unsupported --target '{raw_tok}'\n")
         sys.exit(2)
 
 if not resolved:
@@ -145,11 +151,13 @@ elif t == "antigravity":
 
 elif t == "codex":
     codex_root = Path(os.environ.get("CODEX_HOME") or (home / ".codex"))
-    guard = codex_root / "scripts" / "global-harness-guard.py"
     toml_txt = (codex_root / "config.toml").read_text(encoding="utf-8")
     assert "# BEGIN agent-harness-kit" in toml_txt
-    proc = subprocess.run([sys.executable, str(guard), "--check-cmd", "git commit --no-verify -m 'x'"], text=True, capture_output=True)
-    assert proc.returncode == 1, f"Expected deny exit 1, got {proc.returncode}"
+    hooks_cfg = json.loads((codex_root / "hooks.json").read_text(encoding="utf-8"))
+    cmd = hooks_cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git commit --no-verify -m 'x'"}})
+    proc = subprocess.run(["sh", "-c", cmd], input=payload, text=True, capture_output=True)
+    assert proc.returncode == 2, f"Expected Codex exit 2 on deny, got {proc.returncode}"
 
 elif t == "opencode":
     oc_root = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config")) / "opencode"
@@ -165,6 +173,30 @@ elif t == "t3code":
     guard = t3_root / "scripts" / "global-harness-guard.py"
     proc = subprocess.run([sys.executable, str(guard), "--check-cmd", "git commit --no-verify -m 'x'"], text=True, capture_output=True)
     assert proc.returncode == 1, f"Expected deny exit 1, got {proc.returncode}"
+    bridge = t3_root / "scripts" / "t3code-bridge.sh"
+    st = subprocess.run(["bash", str(bridge), "status", "--json"], text=True, capture_output=True, check=True)
+    assert json.loads(st.stdout)["driftDetected"] is False
+
+elif t == "grok-build":
+    grok_root = Path(os.environ.get("GROK_HOME") or (home / ".grok"))
+    tui_cfg = json.loads((grok_root / "hooks" / "agent-harness-guard.json").read_text(encoding="utf-8"))
+    assert tui_cfg["hooks"]["PreToolUse"][0]["failClosed"] is True
+    tui_cmd = tui_cfg["hooks"]["PreToolUse"][0]["command"]
+    p1 = subprocess.run(["sh", "-c", tui_cmd], input=json.dumps({"hookEventName": "PreToolUse", "toolName": "Bash", "toolInput": {"command": "rm -rf /"}}), text=True, capture_output=True)
+    assert p1.returncode == 2 and json.loads(p1.stdout.strip())["decision"] == "deny"
+    desk_cfg = json.loads((home / ".cursor" / "hooks.json").read_text(encoding="utf-8"))
+    desk_cmd = desk_cfg["hooks"]["beforeShellExecution"][0]["command"]
+    p2 = subprocess.run(["sh", "-c", desk_cmd], input=json.dumps({"hookEventName": "beforeShellExecution", "command": "rm -rf /"}), text=True, capture_output=True)
+    assert p2.returncode == 2 and json.loads(p2.stdout.strip())["decision"] == "deny"
+
+elif t == "copilot":
+    cop_root = Path(os.environ.get("COPILOT_HOME") or (home / ".copilot"))
+    cop_cfg = json.loads((cop_root / "hooks" / "agent-harness-guard.json").read_text(encoding="utf-8"))
+    assert cop_cfg["version"] == 1 and cop_cfg["hooks"]["preToolUse"][0]["failClosed"] is True
+    cmd = cop_cfg["hooks"]["preToolUse"][0]["bash"]
+    payload = json.dumps({"toolName": "bash", "toolArgs": json.dumps({"command": "git commit --no-verify -m 'x'"}), "sessionId": "probe"})
+    proc = subprocess.run(["sh", "-c", cmd], input=payload, text=True, capture_output=True, check=True)
+    assert json.loads(proc.stdout.strip())["permissionDecision"] == "deny"
 
 print(f"Fail-closed probe PASSED for {t}.")
 PY

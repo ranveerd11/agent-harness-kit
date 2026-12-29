@@ -1,40 +1,22 @@
-# Harness Configuration & Protocol Matrix
+# Harness Configuration & Control-Plane Adapter Contract
 
-`agent-harness-kit` normalizes tool-call payloads into a single `ToolCall` contract inside `core/scripts/global-harness-guard.py`.
+`agent-harness-kit` normalizes tool-call payloads into a single `ToolCall` contract inside `core/scripts/global-harness-guard.py` (using explicit `--protocol <name>` flags in every installed hook wrapper) and provides fail-open `PostToolUse` secret redaction in `core/scripts/post-tool-secret-scrubber.py`.
 
-## Protocol & Config Summary
+## Control-Plane Adapter Contract (7 Targets)
 
-| Target | Config File | Config Merge Strategy | Guard Hook Mechanism | Model Registry |
-|---|---|---|---|---|
-| `claude-code` | `~/.claude/settings.json` | Strict JSON parse + deep merge of `hooks.PreToolUse` (guard first) and `permissions.deny` | Native `PreToolUse` (`.*`) shell wrapper (`exit 2` fail-closed) | `~/.claude/harness/models.env` |
-| `antigravity` | `~/.gemini/config/hooks.json` | Timestamped backup + atomic copy | Native `PreToolUse` (`*`) shell wrapper (`{"decision":"deny"}` fail-closed) | `~/.gemini/config/harness/models.env` |
-| `codex` | `${CODEX_HOME:-~/.codex}/config.toml` | Sentinel-delimited block (`# BEGIN agent-harness-kit` .. `# END agent-harness-kit`), preserves all user TOML | Codex native sandbox + `--check-cmd` + repo `git commit-msg` hook | `~/.codex/harness/models.env` |
-| `opencode` | `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.json` | Strict JSON parse + deep merge of `$schema` and `permission.bash` | Native TS plugin `plugins/global-harness-guard.ts` (`tool.execute.before`, fail-closed) | `~/.config/opencode/harness/models.env` |
-| `t3code` *(experimental)* | `${T3CODE_HOME:-~/.t3code}/t3code-harness.json` | Manifest-managed file (read-only toward local CLIs) | Underlying CLI hooks + `t3code-bridge.sh` + repo `AGENTS.md` & `commit-msg` hook | Delegates to underlying CLIs |
+| Target | Config Path & Key Schema | Stdin Payload Fields | Deny Signal (Exit + Output) | Error Behaviour | Post-Tool Redaction | Trust / Onboarding Step | Managed Marker & Idempotency |
+|---|---|---|---|---|---|---|---|
+| `claude-code` | `~/.claude/settings.json` (`hooks.PreToolUse`, `hooks.PostToolUse`, `permissions.deny`) | `tool_name`, `tool_input`, `cwd` | `exit 0` + `hookSpecificOutput.permissionDecision: "deny"` (or `"ask"`) | Wrapper exits `2` on script error/missing | **Yes** (`hookSpecificOutput.updatedToolOutput` + `updatedMCPToolOutput`) | None | Filtered by `global-harness-guard.py`, `openqodex-push-gate.py`, `post-tool-secret-scrubber.py` |
+| `antigravity` | `~/.gemini/config/hooks.json` (`PreToolUse`, `PostToolUse`) | `toolCall.name`, `toolCall.args`, `workspacePaths` | `exit 0` + `{"decision":"deny","reason":...}` | Wrapper emits deny JSON | **Yes** (`{"overwriteResult": ...}`) | None | Atomic copy with timestamped `.bak` |
+| `codex` | `${CODEX_HOME:-~/.codex}/hooks.json` (`PreToolUse`) + `config.toml` | `tool_name`, `tool_input`, `cwd` | **`exit 2`** + reason on `stderr` | Wrapper checks `python3` + script; exits `2` | Rely on `PreToolUse` + OS sandbox | Run `/hooks` in Codex TUI to approve hook hash (or `--dangerously-bypass-hook-trust`) | Filtered by script marker in `hooks.json` + `# BEGIN/END agent-harness-kit` in `config.toml` |
+| `opencode` | `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.json` + `plugins/global-harness-guard.ts` | `protocol: "opencode"`, `tool`, `args`, `cwd` | TS plugin throws `Error` on non-allow | Fail-closed on spawn/parse error | Observation-only (Phase 1 audit) | None | Deep merge of `permission.bash` + manifest-tracked plugin |
+| `grok-build` *(alias: `cursor`)* | TUI: `~/.grok/hooks/agent-harness-guard.json` (`PreToolUse`/`PostToolUse`, `"command"`)<br>Desktop: `~/.cursor/hooks.json` (`version: 1`, `preToolUse`/`beforeShellExecution`/`postToolUse`) | TUI: `toolName`, `toolInput`<br>Desktop: `hookEventName: "beforeShellExecution"`, `command` | **`exit 2`** + `{"decision":"deny","reason":...}` + `stderr` | `"failClosed": true`, `timeout: 10`, wrapper exits `2` on missing `python3`/script | **Yes** (`{"updatedToolOutput": ...}`) | Run `/hooks-trust` (or `--trust`) for project hooks | Filtered by script marker in both TUI & Desktop hook files |
+| `copilot` | User: `${COPILOT_HOME:-~/.copilot}/hooks/agent-harness-guard.json`<br>Repo: `.github/hooks/agent-harness-guard.json` (`version: 1`, `"bash"` key) | `toolName`, `toolArgs` (dict or JSON string), `sessionId`, `workingDirectory` | `exit 0` + `{"permissionDecision":"deny","permissionDecisionReason":...}` | `"failClosed": true`, `timeout: 10`, exits `2` on error/malformed stdin | Guidance/audit only (Phase 1) | Repo hooks must live on default branch for cloud agents | Filtered by script marker; `setup-project.sh --target copilot` uses portable `${COPILOT_HOME:-$HOME/.copilot}` |
+| `t3code` *(stable)* | `${T3CODE_HOME:-~/.t3code}/t3code-harness.json` + `scripts/t3code-bridge.sh` | Control plane delegating to 5 local CLIs (`claude`, `codex`, `opencode`, `agy`, `grok`) | Inherits underlying CLI fail-closed hooks + `t3code-bridge.sh` drift gate | `status --json` exits `1` on guard SHA-256 drift | Inherits underlying CLI posture | Link MCP via `t3code-bridge.sh mcp-hint <url>` | Manifest-tracked bridge; strictly read-only toward providers |
 
-## Target-Specific Notes
+## Extending to Emerging Control Surfaces (Conductor, Superset, Vibe Kanban)
 
-### Claude Code
-- Supports `--install-mcp` (registers pinned `openqodex` and `rea` servers) and `--install-context-mode`.
-- Subagents `repo-scout` and `strategic-advisor` are installed under `~/.claude/agents/`.
-
-### Antigravity CLI
-- Creates `~/.gemini/config/AGENTS.md` and symlinks `GEMINI.md -> AGENTS.md` (falls back to copy if symlinks are unsupported).
-- Supports `--install-mcp` (merges pinned `openqodex` and `rea` entries into `mcp_config.json`).
-- Includes headless review bridges (`openqodex-agy-review.py`, and optional `hallmark-agy-review.py` when `~/.agents/skills/hallmark` is installed).
-
-### OpenAI Codex CLI
-- Respects `$CODEX_HOME` if set (defaults to `~/.codex`).
-- `tier-dispatch.sh` runs scouts and advisors via `codex exec --sandbox read-only --ephemeral`.
-- Supports `--install-mcp` via `codex mcp add`.
-
-### OpenCode
-- Respects `$XDG_CONFIG_HOME` if set (defaults to `~/.config/opencode`).
-- Supports `--install-mcp` (merges pinned `openqodex` and `rea` entries into `opencode.json`).
-- `plugins/global-harness-guard.ts` intercepts every `tool.execute.before` event and throws an `Error` if `global-harness-guard.py` denies or fails to execute.
-- `tier-dispatch.sh` runs scouts and advisors via `opencode run --model <provider/model>`.
-
-### T3 Code (Experimental)
-- T3 Code is a control surface rather than a standalone model harness.
-- Run `~/.t3code/scripts/t3code-bridge.sh status` to check which underlying CLIs (`claude`, `codex`, `opencode`) are installed and armed with guards.
-- Run `~/.t3code/scripts/t3code-bridge.sh mcp-hint https://<your-t3-host>/mcp` to print the MCP link commands.
+New control planes that orchestrate local coding CLIs can plug into the same Tier-0 safety layer by implementing three minimal pieces:
+1. A read-only bridge descriptor (`<surface>-harness.json`) declaring `role: "control-plane-bridge"`, `readOnlyTowardProviders: true`, and `supportedProviders`.
+2. A bridge script (`<surface>-bridge.sh`) exposing `status [--json]` (verifying underlying CLI availability and comparing each provider's `global-harness-guard.py` SHA-256 against its `.harness-manifest.json`), `validate-models` (running a live fail-closed `--check-cmd` probe), and `mcp-check <url>`.
+3. Registration in `install.sh` (`VALID_TARGETS`, `target_root`, `install_target`, `uninstall_target`) and `verify-machine.sh`.

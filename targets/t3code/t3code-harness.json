@@ -1,12 +1,15 @@
 {
   "schemaVersion": 1,
-  "experimental": true,
+  "experimental": false,
+  "stability": "stable",
   "role": "control-plane-bridge",
   "readOnlyTowardProviders": true,
   "supportedProviders": [
     "claude-code",
     "codex",
-    "opencode"
+    "opencode",
+    "antigravity",
+    "grok-build"
   ],
   "conventions": {
     "instructionFile": "AGENTS.md",

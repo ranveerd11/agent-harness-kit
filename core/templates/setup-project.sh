@@ -32,9 +32,13 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$TARGET" in
-    universal|claude-code|antigravity|codex|opencode|t3code) ;;
+    cursor) TARGET="grok-build" ;;
+esac
+
+case "$TARGET" in
+    universal|claude-code|antigravity|codex|opencode|t3code|grok-build|copilot) ;;
     *)
-        echo "Error: Unsupported target '$TARGET' (expected universal|claude-code|antigravity|codex|opencode|t3code)" >&2
+        echo "Error: Unsupported target '$TARGET' (expected universal|claude-code|antigravity|codex|opencode|t3code|grok-build|cursor|copilot)" >&2
         exit 2
         ;;
 esac
@@ -67,6 +71,14 @@ case "$TARGET" in
     t3code)
         TEMPLATE_FILE="$SCRIPT_DIR/AGENTS.md.template"
         GUARD_SCRIPT="${T3CODE_HOME:-$HOME/.t3code}/scripts/global-harness-guard.py"
+        ;;
+    grok-build)
+        TEMPLATE_FILE="$SCRIPT_DIR/AGENTS.md.template"
+        GUARD_SCRIPT="${GROK_HOME:-$HOME/.grok}/scripts/global-harness-guard.py"
+        ;;
+    copilot)
+        TEMPLATE_FILE="$SCRIPT_DIR/AGENTS.md.template"
+        GUARD_SCRIPT="${COPILOT_HOME:-$HOME/.copilot}/scripts/global-harness-guard.py"
         ;;
     universal)
         TEMPLATE_FILE="$SCRIPT_DIR/AGENTS.md.template"
@@ -158,6 +170,31 @@ elif target == "universal":
     create_if_absent(project_root / "AGENTS.md", rendered)
     symlink_if_absent(project_root / "CLAUDE.md", "AGENTS.md")
     symlink_if_absent(project_root / "GEMINI.md", "AGENTS.md")
+elif target == "copilot":
+    create_if_absent(project_root / "AGENTS.md", rendered)
+    gh_dir = project_root / ".github"
+    if not dry_run:
+        (gh_dir / "hooks").mkdir(parents=True, exist_ok=True)
+    create_if_absent(gh_dir / "copilot-instructions.md", rendered)
+    copilot_hook_cfg = (
+        '{\n'
+        '  "version": 1,\n'
+        '  "hooks": {\n'
+        '    "preToolUse": [\n'
+        '      {\n'
+        '        "type": "command",\n'
+        '        "bash": "command -v python3 >/dev/null 2>&1 || { echo \'python3 missing; failing closed\' >&2; exit 2; }; if [ -f \\"${COPILOT_HOME:-$HOME/.copilot}/scripts/global-harness-guard.py\\" ]; then python3 \\"${COPILOT_HOME:-$HOME/.copilot}/scripts/global-harness-guard.py\\" --protocol copilot; else echo \'global-harness-guard.py missing; failing closed\' >&2; exit 2; fi",\n'
+        '        "failClosed": true,\n'
+        '        "timeout": 10\n'
+        '      }\n'
+        '    ]\n'
+        '  }\n'
+        '}\n'
+    )
+    create_if_absent(gh_dir / "hooks" / "agent-harness-guard.json", copilot_hook_cfg)
+elif target == "grok-build":
+    create_if_absent(project_root / "AGENTS.md", rendered)
+    print("Note: For Grok Build project hooks, run '/hooks-trust' (or '--trust') inside this workspace.")
 else:
     create_if_absent(project_root / "AGENTS.md", rendered)
 

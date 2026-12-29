@@ -25,9 +25,11 @@ Targets (single value or comma-separated list):
   antigravity   Antigravity CLI (~/.gemini/config)
   codex         OpenAI Codex CLI (${CODEX_HOME:-~/.codex})
   opencode      OpenCode (${XDG_CONFIG_HOME:-~/.config}/opencode)
-  t3code        T3 Code control-plane bridge [experimental] (${T3CODE_HOME:-~/.t3code})
+  t3code        T3 Code control-plane bridge [stable] (${T3CODE_HOME:-~/.t3code})
+  grok-build    Grok Build TUI + Desktop App (alias: cursor; ${GROK_HOME:-~/.grok} + ~/.cursor)
+  copilot       GitHub Copilot (${COPILOT_HOME:-~/.copilot})
   both          Legacy alias for claude-code,antigravity
-  all           All 5 supported targets
+  all           All 7 supported targets
   auto          Auto-detect installed CLIs or existing config directories (default)
 
 Options:
@@ -109,7 +111,8 @@ rea_agents_ver = sys.argv[7]
 home = Path.home().resolve()
 ts = time.strftime("%Y%m%d-%H%M%S")
 
-VALID_TARGETS = ("claude-code", "antigravity", "codex", "opencode", "t3code")
+VALID_TARGETS = ("claude-code", "antigravity", "codex", "opencode", "t3code", "grok-build", "copilot")
+TARGET_ALIASES = {"cursor": "grok-build"}
 MANAGED_BEGIN = "# BEGIN agent-harness-kit"
 MANAGED_END = "# END agent-harness-kit"
 
@@ -134,6 +137,12 @@ def target_root(t: str) -> Path:
     if t == "t3code":
         env_dir = os.environ.get("T3CODE_HOME", "").strip()
         return Path(env_dir).expanduser().resolve() if env_dir else (home / ".t3code").resolve()
+    if t == "grok-build":
+        env_dir = os.environ.get("GROK_HOME", "").strip()
+        return Path(env_dir).expanduser().resolve() if env_dir else (home / ".grok").resolve()
+    if t == "copilot":
+        env_dir = os.environ.get("COPILOT_HOME", "").strip()
+        return Path(env_dir).expanduser().resolve() if env_dir else (home / ".copilot").resolve()
     raise ValueError(f"Unknown target: {t}")
 
 
@@ -144,6 +153,8 @@ def detect_auto_targets() -> list[str]:
         "codex": (("codex",), target_root("codex")),
         "opencode": (("opencode",), target_root("opencode")),
         "t3code": (("t3", "t3code"), target_root("t3code")),
+        "grok-build": (("grok", "cursor"), target_root("grok-build")),
+        "copilot": (("copilot",), target_root("copilot")),
     }
     found: list[str] = []
     for name in VALID_TARGETS:
@@ -159,7 +170,8 @@ def resolve_targets(spec: str) -> list[str]:
         sys.stderr.write("Error: --target cannot be empty.\n")
         sys.exit(2)
     resolved: list[str] = []
-    for tok in tokens:
+    for raw_tok in tokens:
+        tok = TARGET_ALIASES.get(raw_tok, raw_tok)
         if tok == "both":
             for t in ("claude-code", "antigravity"):
                 if t not in resolved:
@@ -177,7 +189,7 @@ def resolve_targets(spec: str) -> list[str]:
                 resolved.append(tok)
         else:
             sys.stderr.write(
-                f"Error: Invalid target '{tok}'. Valid targets: {', '.join(VALID_TARGETS)}, both, all, auto.\n"
+                f"Error: Invalid target '{raw_tok}'. Valid targets: {', '.join(VALID_TARGETS)}, cursor, both, all, auto.\n"
             )
             sys.exit(2)
     if not resolved:
@@ -547,6 +559,46 @@ def install_common_core(sess: TargetSession, models_src: Path, include_skills: b
     sess.copy_file(repo / "core/templates/setup-project.sh", root / "templates/setup-project.sh", executable=True)
 
 
+def merge_hooks_json_file(base_path: Path, dst_path: Path, target_label: str, remove: bool = False) -> None:
+    base_cfg = json.loads(base_path.read_text(encoding="utf-8"))
+    markers = ("global-harness-guard.py", "post-tool-secret-scrubber.py", "openqodex-push-gate.py")
+
+    def _entry_text(entry: object) -> str:
+        if not isinstance(entry, dict):
+            return ""
+        parts = [str(entry.get("command", "")), str(entry.get("bash", ""))]
+        for h in (entry.get("hooks") or []):
+            if isinstance(h, dict):
+                parts.append(str(h.get("command", "")))
+                parts.append(str(h.get("bash", "")))
+        return " ".join(parts)
+
+    def _transform(merged: dict) -> dict:
+        if not remove and "version" in base_cfg:
+            merged.setdefault("version", base_cfg["version"])
+        existing_hooks = merged.get("hooks") if isinstance(merged.get("hooks"), dict) else {}
+        base_hooks = base_cfg.get("hooks") if isinstance(base_cfg.get("hooks"), dict) else {}
+        for event_name, base_entries in base_hooks.items():
+            cur_list = existing_hooks.get(event_name) if isinstance(existing_hooks.get(event_name), list) else []
+            filtered = [e for e in cur_list if not any(m in _entry_text(e) for m in markers)]
+            if remove:
+                if filtered:
+                    existing_hooks[event_name] = filtered
+                else:
+                    existing_hooks.pop(event_name, None)
+            else:
+                existing_hooks[event_name] = list(base_entries) + filtered
+        if existing_hooks:
+            merged["hooks"] = existing_hooks
+        else:
+            merged.pop("hooks", None)
+        return merged
+
+    if remove and not dst_path.is_file():
+        return
+    merge_json_file(dst_path, _transform, target_label)
+
+
 def install_target(t: str) -> None:
     sess = TargetSession(t)
     root = sess.root
@@ -585,6 +637,8 @@ def install_target(t: str) -> None:
         install_common_core(sess, repo / "core/harness/models.codex.env")
         sess.copy_file(repo / "targets/codex/tier-dispatch.sh", root / "scripts/tier-dispatch.sh", executable=True)
         merge_toml_managed_block(repo / "targets/codex/config.managed.toml", root / "config.toml")
+        merge_hooks_json_file(repo / "targets/codex/hooks.json", root / "hooks.json", "codex")
+        log("[codex] IMPORTANT: Approve the installed PreToolUse hook hash via '/hooks' in Codex CLI (or '--dangerously-bypass-hook-trust' in automation).")
 
     elif t == "opencode":
         sess.copy_file(repo / "targets/opencode/AGENTS.md", root / "AGENTS.md")
@@ -602,6 +656,18 @@ def install_target(t: str) -> None:
         sess.copy_file(repo / "core/templates/AGENTS.md.template", root / "templates/AGENTS.md.template")
         sess.copy_file(repo / "core/templates/setup-project.sh", root / "templates/setup-project.sh", executable=True)
 
+    elif t == "grok-build":
+        sess.copy_file(repo / "targets/grok-build/AGENTS.md", root / "AGENTS.md")
+        install_common_core(sess, repo / "core/harness/models.agy.env", include_skills=False)
+        merge_hooks_json_file(repo / "targets/grok-build/hooks.tui.json", root / "hooks" / "agent-harness-guard.json", "grok-build")
+        merge_hooks_json_file(repo / "targets/grok-build/hooks.desktop.json", home / ".cursor" / "hooks.json", "grok-build-desktop")
+        log("[grok-build] Note: For project-level hooks, run '/hooks-trust' (or '--trust') inside your workspace.")
+
+    elif t == "copilot":
+        sess.copy_file(repo / "targets/copilot/AGENTS.md", root / "AGENTS.md")
+        install_common_core(sess, repo / "core/harness/models.agy.env", include_skills=False)
+        merge_hooks_json_file(repo / "targets/copilot/hooks.json", root / "hooks" / "agent-harness-guard.json", "copilot")
+
     sess.cleanup_stale()
     sess.save_manifest()
 
@@ -617,8 +683,14 @@ def uninstall_target(t: str) -> None:
         merge_claude_settings(repo / "targets/claude-code/settings.base.json", root / "settings.json", remove=True)
     elif t == "codex":
         merge_toml_managed_block(repo / "targets/codex/config.managed.toml", root / "config.toml", remove=True)
+        merge_hooks_json_file(repo / "targets/codex/hooks.json", root / "hooks.json", "codex", remove=True)
     elif t == "opencode":
         merge_opencode_config(repo / "targets/opencode/opencode.base.json", root / "opencode.json", remove=True)
+    elif t == "grok-build":
+        merge_hooks_json_file(repo / "targets/grok-build/hooks.tui.json", root / "hooks" / "agent-harness-guard.json", "grok-build", remove=True)
+        merge_hooks_json_file(repo / "targets/grok-build/hooks.desktop.json", home / ".cursor" / "hooks.json", "grok-build-desktop", remove=True)
+    elif t == "copilot":
+        merge_hooks_json_file(repo / "targets/copilot/hooks.json", root / "hooks" / "agent-harness-guard.json", "copilot", remove=True)
 
     for rel in sorted((sess.prev_manifest.get("files") or {}).keys()):
         p = root / rel

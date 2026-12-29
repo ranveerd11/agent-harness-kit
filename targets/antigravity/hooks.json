@@ -37,8 +37,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if [ -f \"$HOME/.gemini/config/scripts/post-tool-secret-scrubber.py\" ]; then out=$(python3 \"$HOME/.gemini/config/scripts/post-tool-secret-scrubber.py\" 2>/dev/null) && [ -n \"$out\" ] && printf '%s\\n' \"$out\" || printf '{}\\n'; else printf '{}\\n'; fi",
-            "timeout": 5
+            "command": "if [ -f \"$HOME/.gemini/config/scripts/post-tool-secret-scrubber.py\" ]; then out=$(python3 \"$HOME/.gemini/config/scripts/post-tool-secret-scrubber.py\" --protocol agy 2>/dev/null) && [ -n \"$out\" ] && printf '%s\\n' \"$out\" || printf '{}\\n'; else printf '{}\\n'; fi",
+            "timeout": 10
           }
         ]
       }

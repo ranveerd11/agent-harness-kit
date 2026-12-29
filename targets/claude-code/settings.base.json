@@ -24,6 +24,19 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -f \"$HOME/.claude/scripts/post-tool-secret-scrubber.py\" ]; then out=$(python3 \"$HOME/.claude/scripts/post-tool-secret-scrubber.py\" --protocol claude 2>/dev/null) && [ -n \"$out\" ] && printf '%s\\n' \"$out\" || printf '{}\\n'; else printf '{}\\n'; fi",
+            "timeout": 10,
+            "statusMessage": "Scrubbing secrets from tool output..."
+          }
+        ]
+      }
     ]
   },
   "permissions": {

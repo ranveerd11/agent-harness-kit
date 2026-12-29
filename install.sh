@@ -403,11 +403,20 @@ def merge_claude_settings(base_path: Path, dst_path: Path, remove: bool = False)
             if "global-harness-guard.py" not in _entry_cmds(e)
             and "openqodex-push-gate.py" not in _entry_cmds(e)
         ]
+        existing_post = existing_hooks.get("PostToolUse") if isinstance(existing_hooks.get("PostToolUse"), list) else []
+        filtered_post = [
+            e for e in existing_post
+            if "post-tool-secret-scrubber.py" not in _entry_cmds(e)
+        ]
         if remove:
             if filtered_pre:
                 existing_hooks["PreToolUse"] = filtered_pre
             else:
                 existing_hooks.pop("PreToolUse", None)
+            if filtered_post:
+                existing_hooks["PostToolUse"] = filtered_post
+            else:
+                existing_hooks.pop("PostToolUse", None)
             if existing_hooks:
                 merged["hooks"] = existing_hooks
             else:
@@ -416,6 +425,8 @@ def merge_claude_settings(base_path: Path, dst_path: Path, remove: bool = False)
 
         merged.setdefault("model", base_cfg["model"])
         existing_hooks["PreToolUse"] = list(base_cfg["hooks"]["PreToolUse"]) + filtered_pre
+        if base_cfg["hooks"].get("PostToolUse"):
+            existing_hooks["PostToolUse"] = list(base_cfg["hooks"]["PostToolUse"]) + filtered_post
         merged["hooks"] = existing_hooks
 
         perms = merged.get("permissions") if isinstance(merged.get("permissions"), dict) else {}

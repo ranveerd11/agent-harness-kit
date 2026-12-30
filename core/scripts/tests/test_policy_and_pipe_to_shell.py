@@ -323,7 +323,7 @@ allow_safe_exceptions:
             ("policy.json", "{malformed json"),
             ("policy.json", json.dumps({"version": 99})),
             ("policy.json", json.dumps({"version": 1, "unknown_key": True})),
-            ("policy.json", json.dumps({"version": 1, "packs": ["infra"]})),
+            ("policy.json", json.dumps({"version": 1, "packs": ["nonexistent-pack"]})),
             ("policy.json", json.dumps({"version": 1, "deny": {"commands": ["[unclosed"]}})),
             ("policy.json", json.dumps({"version": 1, "deny": {"commands": ["(a+)+$"]}})),
             ("policy.yaml", "version: 1\ndeny:\n  commands:\n    - foo\ndeny:\n  commands:\n    - bar\n"),

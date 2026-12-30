@@ -13,14 +13,57 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import fnmatch
+import importlib
 import json
 import os
 import re
 import shlex
 import stat
 import sys
+import time
 from pathlib import Path
 from typing import Any, Optional
+
+HARNESS_SCHEMA_VERSION = "1.1.0"
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if not sys.path or sys.path[0] != _SCRIPT_DIR:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+_SIBLING_CACHE: dict[str, Any] = {}
+_ALLOWED_SIBLINGS = frozenset({"harness_packs", "harness_audit", "harness_loop_breaker", "harness_scan"})
+
+
+def _import_sibling(module_name: str) -> Any:
+    """Import a trusted sibling module from this script's directory and verify schema handshake."""
+    if module_name not in _ALLOWED_SIBLINGS:
+        raise RuntimeError(f"Unsupported sibling module requested: {module_name!r}")
+    cached = _SIBLING_CACHE.get(module_name)
+    if cached is not None:
+        return cached
+    expected_dir = Path(__file__).resolve().parent
+    candidate = expected_dir / f"{module_name}.py"
+    if not candidate.is_file():
+        raise RuntimeError(f"Required sibling module missing: {candidate}")
+    if not sys.path or sys.path[0] != str(expected_dir):
+        sys.path.insert(0, str(expected_dir))
+    existing = sys.modules.get(module_name)
+    if existing is not None:
+        existing_file = getattr(existing, "__file__", None)
+        if not existing_file or Path(existing_file).resolve().parent != expected_dir:
+            del sys.modules[module_name]
+    mod = importlib.import_module(module_name)
+    mod_file = getattr(mod, "__file__", None)
+    if not mod_file or Path(mod_file).resolve().parent != expected_dir:
+        raise RuntimeError(
+            f"Sibling module '{module_name}' resolved outside script directory ({mod_file!r}); failing closed."
+        )
+    mod_ver = getattr(mod, "HARNESS_SCHEMA_VERSION", None)
+    if mod_ver != HARNESS_SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Sibling module '{module_name}' schema mismatch ({mod_ver!r} != {HARNESS_SCHEMA_VERSION!r}); failing closed."
+        )
+    _SIBLING_CACHE[module_name] = mod
+    return mod
 
 try:
     import tomllib  # Python 3.11+
@@ -86,6 +129,10 @@ PROTECTED_HARNESS_FILENAMES = frozenset(
     {
         "global-harness-guard.py",
         "global-harness-guard.ts",
+        "harness_packs.py",
+        "harness_audit.py",
+        "harness_loop_breaker.py",
+        "harness_scan.py",
         "post-tool-secret-scrubber.py",
         "openqodex-push-gate.py",
         "openqodex-push-gate.sh",
@@ -395,8 +442,46 @@ def _merge_decision(current: tuple[str, str], candidate: tuple[str, str]) -> tup
     return current
 
 
+KNOWN_PACKS = frozenset({"core", "infra", "database", "cloud", "containers", "publish"})
+PACK_ALIASES = {"package-publish": "publish"}
+PACK_RULE_ID_RE = re.compile(r"^pack\.[a-z]+\.[a-z0-9-]+$")
+OVERLY_BROAD_PACK_PROBES = (
+    "",
+    "x",
+    "terraform",
+    "terraform destroy",
+    "terraform apply -auto-approve",
+    "pulumi destroy",
+    "kubectl delete deployment app",
+    "helm uninstall app",
+    "psql -c 'DROP TABLE t'",
+    "aws s3 rb --force s3://b",
+    "docker system prune -af",
+    "npm publish",
+    "cargo publish",
+    "gh release create v1",
+)
+
+
+@dataclass(frozen=True)
+class AuditConfig:
+    enabled: bool = True
+    hash_chain: bool = True
+    required: bool = False
+
+
+@dataclass(frozen=True)
+class CircuitBreakerConfig:
+    enabled: bool = True
+    mode: Optional[str] = None  # None -> protocol default (advisory on codex, enforce otherwise)
+    command_thrash_limit: int = 4
+    edit_churn_limit: int = 6
+    window_seconds: int = 600
+
+
 @dataclass(frozen=True)
 class CompiledPolicyLayer:
+    packs: frozenset[str] = frozenset()
     deny_commands: tuple[re.Pattern[str], ...] = ()
     deny_paths: tuple[str, ...] = ()
     deny_branches: tuple[str, ...] = ()
@@ -405,12 +490,25 @@ class CompiledPolicyLayer:
     allow_commands: tuple[re.Pattern[str], ...] = ()
     allow_paths: tuple[str, ...] = ()
     allow_branches: tuple[str, ...] = ()
+    allow_pack_rules: tuple[tuple[str, re.Pattern[str]], ...] = ()
+    audit_enabled: Optional[bool] = None
+    audit_hash_chain: Optional[bool] = None
+    audit_required: Optional[bool] = None
+    cb_enabled: Optional[bool] = None
+    cb_mode: Optional[str] = None
+    cb_command_thrash_limit: Optional[int] = None
+    cb_edit_churn_limit: Optional[int] = None
+    cb_window_seconds: Optional[int] = None
 
 
 @dataclass(frozen=True)
 class EffectivePolicy:
     global_layer: CompiledPolicyLayer = field(default_factory=CompiledPolicyLayer)
     repo_layers: tuple[CompiledPolicyLayer, ...] = ()
+    effective_packs: frozenset[str] = frozenset()
+    repo_packs: frozenset[str] = frozenset()
+    audit: AuditConfig = field(default_factory=AuditConfig)
+    circuit_breaker: CircuitBreakerConfig = field(default_factory=CircuitBreakerConfig)
 
 
 def _parse_yaml_scalar(raw: str) -> Any:
@@ -558,6 +656,55 @@ def _parse_yaml_subset(text: str) -> dict[str, Any]:
                         result_list.append(nested)
                     else:
                         raise ValueError(f"YAML line {c_line}: empty list item is unsupported")
+                elif (
+                    not item_str.startswith(('"', "'", "[", "{"))
+                    and (": " in item_str or item_str.endswith(":"))
+                ):
+                    key_part, rest = item_str.split(":", 1)
+                    key = key_part.strip()
+                    if not key or key == "<<":
+                        raise ValueError(f"YAML line {c_line}: invalid or unsupported key {key!r}")
+                    item_dict: dict[str, Any] = {}
+                    val_part = rest.strip()
+                    if not val_part:
+                        if idx < len(tokens) and tokens[idx][0] > indent:
+                            nested_val, idx = _parse_block(idx, tokens[idx][0])
+                            item_dict[key] = nested_val
+                        else:
+                            item_dict[key] = {}
+                    else:
+                        item_dict[key] = _parse_yaml_scalar(val_part)
+                    if idx < len(tokens) and tokens[idx][0] > indent and not (
+                        tokens[idx][1].startswith("- ") or tokens[idx][1] == "-"
+                    ):
+                        sib_indent = tokens[idx][0]
+                        while idx < len(tokens):
+                            s_indent, s_text, s_line = tokens[idx]
+                            if s_indent < sib_indent:
+                                break
+                            if s_indent != sib_indent:
+                                raise ValueError(f"YAML line {s_line}: inconsistent mapping indentation")
+                            if s_text.startswith("- ") or s_text == "-":
+                                break
+                            if ":" not in s_text:
+                                raise ValueError(f"YAML line {s_line}: expected 'key: value' mapping entry")
+                            sk_part, s_rest = s_text.split(":", 1)
+                            sk = sk_part.strip()
+                            if not sk or sk == "<<":
+                                raise ValueError(f"YAML line {s_line}: invalid or unsupported key {sk!r}")
+                            if sk in item_dict:
+                                raise ValueError(f"YAML line {s_line}: duplicate key {sk!r}")
+                            sv_part = s_rest.strip()
+                            idx += 1
+                            if not sv_part:
+                                if idx < len(tokens) and tokens[idx][0] > sib_indent:
+                                    nested_val, idx = _parse_block(idx, tokens[idx][0])
+                                    item_dict[sk] = nested_val
+                                else:
+                                    item_dict[sk] = {}
+                            else:
+                                item_dict[sk] = _parse_yaml_scalar(sv_part)
+                    result_list.append(item_dict)
                 else:
                     result_list.append(_parse_yaml_scalar(item_str))
             return result_list, idx
@@ -686,6 +833,71 @@ def _validate_policy_glob_list(items: Any, field_name: str, source: str) -> tupl
     return tuple(out), None
 
 
+def _canonicalize_pack_name(raw_name: str) -> Optional[str]:
+    norm = raw_name.strip().lower()
+    if norm in PACK_ALIASES:
+        norm = PACK_ALIASES[norm]
+    return norm if norm in KNOWN_PACKS else None
+
+
+def _compile_pack_rule_exemptions(
+    items: Any, source: str
+) -> tuple[tuple[tuple[str, re.Pattern[str]], ...], Optional[str]]:
+    if items is None:
+        return (), None
+    if not isinstance(items, list):
+        return (), f"Policy '{source}': 'allow_safe_exceptions.pack_rules' must be a list of mappings."
+    if len(items) > POLICY_MAX_RULES_PER_LIST:
+        return (), f"Policy '{source}': 'allow_safe_exceptions.pack_rules' exceeds max {POLICY_MAX_RULES_PER_LIST} entries."
+    out: list[tuple[str, re.Pattern[str]]] = []
+    for entry in items:
+        if not isinstance(entry, dict):
+            return (), f"Policy '{source}': each 'pack_rules' entry must be a mapping with 'rule_id' and 'match'."
+        unknown = set(entry.keys()) - {"rule_id", "match"}
+        if unknown:
+            return (), f"Policy '{source}': unknown 'pack_rules' key(s) {sorted(unknown)}."
+        rule_id = entry.get("rule_id")
+        match_pat = entry.get("match")
+        if not isinstance(rule_id, str) or not PACK_RULE_ID_RE.match(rule_id.strip()):
+            return (), f"Policy '{source}': invalid pack rule_id {rule_id!r} in 'pack_rules'."
+        if not isinstance(match_pat, str) or not match_pat.strip():
+            return (), f"Policy '{source}': 'match' in 'pack_rules' must be a non-empty regex string."
+        if len(match_pat) > POLICY_MAX_REGEX_LEN:
+            return (), f"Policy '{source}': regex in 'pack_rules' exceeds {POLICY_MAX_REGEX_LEN} chars."
+        if NESTED_QUANTIFIER_RE.search(match_pat):
+            return (), f"Policy '{source}': nested quantifier regex rejected in 'pack_rules': {match_pat!r}"
+        try:
+            compiled = re.compile(match_pat)
+        except re.error as exc:
+            return (), f"Policy '{source}': invalid regex in 'pack_rules' ({match_pat!r}): {exc}"
+        if any(compiled.fullmatch(probe) for probe in OVERLY_BROAD_PACK_PROBES):
+            return (), f"Policy '{source}': overly broad 'pack_rules' exemption rejected ({match_pat!r})."
+        out.append((rule_id.strip(), compiled))
+    return tuple(out), None
+
+
+def _validate_bool_opt(raw: dict[str, Any], key: str, section: str, source: str) -> tuple[Optional[bool], Optional[str]]:
+    if key not in raw:
+        return None, None
+    val = raw[key]
+    if not isinstance(val, bool):
+        return None, f"Policy '{source}': '{section}.{key}' must be a boolean."
+    return val, None
+
+
+def _validate_int_opt(
+    raw: dict[str, Any], key: str, section: str, source: str, min_v: int, max_v: int
+) -> tuple[Optional[int], Optional[str]]:
+    if key not in raw:
+        return None, None
+    val = raw[key]
+    if isinstance(val, bool) or not isinstance(val, int):
+        return None, f"Policy '{source}': '{section}.{key}' must be an integer."
+    if val < min_v or val > max_v:
+        return None, f"Policy '{source}': '{section}.{key}' must be between {min_v} and {max_v}."
+    return val, None
+
+
 def _validate_and_compile_policy(
     raw: dict[str, Any], *, is_repo_local: bool, source: str
 ) -> tuple[Optional[CompiledPolicyLayer], Optional[str]]:
@@ -693,17 +905,21 @@ def _validate_and_compile_policy(
     if isinstance(version, bool) or version != 1:
         return None, f"Policy '{source}': unsupported or missing 'version' ({version!r}); expected 1 (upgrade guard or fix policy)."
 
-    allowed_top = {"version", "packs", "deny", "ask", "allow_safe_exceptions"}
+    allowed_top = {"version", "packs", "deny", "ask", "allow_safe_exceptions", "audit", "circuit_breaker"}
     unknown_top = set(raw.keys()) - allowed_top
     if unknown_top:
         return None, f"Policy '{source}': unknown top-level key(s) {sorted(unknown_top)}."
 
-    packs = raw.get("packs")
-    if packs is not None:
-        if not isinstance(packs, list) or not all(isinstance(p, str) for p in packs):
+    packs_raw = raw.get("packs")
+    canonical_packs: set[str] = set()
+    if packs_raw is not None:
+        if not isinstance(packs_raw, list) or not all(isinstance(p, str) for p in packs_raw):
             return None, f"Policy '{source}': 'packs' must be a list of strings."
-        if len(packs) > 0:
-            return None, f"Policy '{source}': non-empty 'packs' ({packs}) are not yet supported in Phase 0; failing closed."
+        for raw_pack in packs_raw:
+            canon = _canonicalize_pack_name(raw_pack)
+            if canon is None:
+                return None, f"Policy '{source}': unknown security pack {raw_pack!r}; failing closed."
+            canonical_packs.add(canon)
 
     deny_raw = raw.get("deny") or {}
     if not isinstance(deny_raw, dict):
@@ -722,12 +938,63 @@ def _validate_and_compile_policy(
     exc_raw = raw.get("allow_safe_exceptions") or {}
     if not isinstance(exc_raw, dict):
         return None, f"Policy '{source}': 'allow_safe_exceptions' must be a mapping."
-    unknown_exc = set(exc_raw.keys()) - {"commands", "paths", "allowed_branches"}
+    unknown_exc = set(exc_raw.keys()) - {"commands", "paths", "allowed_branches", "pack_rules"}
     if unknown_exc:
         return None, f"Policy '{source}': unknown 'allow_safe_exceptions' key(s) {sorted(unknown_exc)}."
 
-    if is_repo_local and any(bool(exc_raw.get(k)) for k in ("commands", "paths", "allowed_branches")):
+    if is_repo_local and any(bool(exc_raw.get(k)) for k in ("commands", "paths", "allowed_branches", "pack_rules")):
         return None, f"Policy '{source}': monotonicity violation - repo-local policy cannot specify 'allow_safe_exceptions'."
+
+    audit_raw = raw.get("audit") or {}
+    if not isinstance(audit_raw, dict):
+        return None, f"Policy '{source}': 'audit' must be a mapping."
+    unknown_audit = set(audit_raw.keys()) - {"enabled", "hash_chain", "required"}
+    if unknown_audit:
+        return None, f"Policy '{source}': unknown 'audit' key(s) {sorted(unknown_audit)}."
+    audit_enabled, err = _validate_bool_opt(audit_raw, "enabled", "audit", source)
+    if err:
+        return None, err
+    audit_hash_chain, err = _validate_bool_opt(audit_raw, "hash_chain", "audit", source)
+    if err:
+        return None, err
+    audit_required, err = _validate_bool_opt(audit_raw, "required", "audit", source)
+    if err:
+        return None, err
+    if is_repo_local and (audit_enabled is False or audit_hash_chain is False or audit_required is False):
+        return None, f"Policy '{source}': monotonicity violation - repo-local policy cannot disable or weaken 'audit'."
+
+    cb_raw = raw.get("circuit_breaker") or {}
+    if not isinstance(cb_raw, dict):
+        return None, f"Policy '{source}': 'circuit_breaker' must be a mapping."
+    unknown_cb = set(cb_raw.keys()) - {
+        "enabled",
+        "mode",
+        "command_thrash_limit",
+        "edit_churn_limit",
+        "window_seconds",
+    }
+    if unknown_cb:
+        return None, f"Policy '{source}': unknown 'circuit_breaker' key(s) {sorted(unknown_cb)}."
+    cb_enabled, err = _validate_bool_opt(cb_raw, "enabled", "circuit_breaker", source)
+    if err:
+        return None, err
+    cb_mode: Optional[str] = None
+    if "mode" in cb_raw:
+        raw_mode = cb_raw["mode"]
+        if not isinstance(raw_mode, str) or raw_mode not in {"enforce", "advisory"}:
+            return None, f"Policy '{source}': 'circuit_breaker.mode' must be 'enforce' or 'advisory'."
+        cb_mode = raw_mode
+    cb_thrash, err = _validate_int_opt(cb_raw, "command_thrash_limit", "circuit_breaker", source, 2, 50)
+    if err:
+        return None, err
+    cb_churn, err = _validate_int_opt(cb_raw, "edit_churn_limit", "circuit_breaker", source, 2, 50)
+    if err:
+        return None, err
+    cb_window, err = _validate_int_opt(cb_raw, "window_seconds", "circuit_breaker", source, 30, 3600)
+    if err:
+        return None, err
+    if is_repo_local and cb_enabled is False:
+        return None, f"Policy '{source}': monotonicity violation - repo-local policy cannot disable 'circuit_breaker'."
 
     deny_cmds, err = _compile_policy_regex_list(deny_raw.get("commands"), "deny.commands", source)
     if err:
@@ -755,9 +1022,13 @@ def _validate_and_compile_policy(
     allow_branches, err = _validate_policy_glob_list(exc_raw.get("allowed_branches"), "allow_safe_exceptions.allowed_branches", source)
     if err:
         return None, err
+    allow_pack_rules, err = _compile_pack_rule_exemptions(exc_raw.get("pack_rules"), source)
+    if err:
+        return None, err
 
     return (
         CompiledPolicyLayer(
+            packs=frozenset(canonical_packs),
             deny_commands=deny_cmds,
             deny_paths=deny_paths,
             deny_branches=deny_branches,
@@ -766,6 +1037,15 @@ def _validate_and_compile_policy(
             allow_commands=allow_cmds,
             allow_paths=allow_paths,
             allow_branches=allow_branches,
+            allow_pack_rules=allow_pack_rules,
+            audit_enabled=audit_enabled,
+            audit_hash_chain=audit_hash_chain,
+            audit_required=audit_required,
+            cb_enabled=cb_enabled,
+            cb_mode=cb_mode,
+            cb_command_thrash_limit=cb_thrash,
+            cb_edit_churn_limit=cb_churn,
+            cb_window_seconds=cb_window,
         ),
         None,
     )
@@ -845,7 +1125,62 @@ def load_effective_policy(default_cwd: Optional[str] = None) -> tuple[Optional[E
                 return None, err
             repo_layers.append(compiled)
 
-    return EffectivePolicy(global_layer=global_layer, repo_layers=tuple(repo_layers)), None
+    repo_packs: set[str] = set()
+    audit_enabled = True if global_layer.audit_enabled is None else global_layer.audit_enabled
+    audit_hash_chain = True if global_layer.audit_hash_chain is None else global_layer.audit_hash_chain
+    audit_required = False if global_layer.audit_required is None else global_layer.audit_required
+
+    cb_enabled = True if global_layer.cb_enabled is None else global_layer.cb_enabled
+    cb_mode = global_layer.cb_mode
+    cb_thrash = 4 if global_layer.cb_command_thrash_limit is None else global_layer.cb_command_thrash_limit
+    cb_churn = 6 if global_layer.cb_edit_churn_limit is None else global_layer.cb_edit_churn_limit
+    cb_window = 600 if global_layer.cb_window_seconds is None else global_layer.cb_window_seconds
+
+    for layer in repo_layers:
+        repo_packs.update(layer.packs)
+        if layer.audit_enabled is True:
+            audit_enabled = True
+        if layer.audit_hash_chain is True:
+            audit_hash_chain = True
+        if layer.audit_required is True:
+            audit_required = True
+        if layer.cb_enabled is True:
+            cb_enabled = True
+        if layer.cb_mode == "advisory" and cb_mode == "enforce":
+            return None, "Monotonicity violation: repo-local policy cannot downgrade circuit_breaker.mode from 'enforce' to 'advisory'."
+        if layer.cb_mode == "enforce":
+            cb_mode = "enforce"
+        elif layer.cb_mode == "advisory" and cb_mode is None:
+            cb_mode = "advisory"
+        if layer.cb_command_thrash_limit is not None:
+            cb_thrash = min(cb_thrash, layer.cb_command_thrash_limit)
+        if layer.cb_edit_churn_limit is not None:
+            cb_churn = min(cb_churn, layer.cb_edit_churn_limit)
+        if layer.cb_window_seconds is not None:
+            cb_window = max(cb_window, layer.cb_window_seconds)
+
+    effective_packs = global_layer.packs | frozenset(repo_packs)
+    return (
+        EffectivePolicy(
+            global_layer=global_layer,
+            repo_layers=tuple(repo_layers),
+            effective_packs=effective_packs,
+            repo_packs=frozenset(repo_packs),
+            audit=AuditConfig(
+                enabled=audit_enabled,
+                hash_chain=audit_hash_chain,
+                required=audit_required,
+            ),
+            circuit_breaker=CircuitBreakerConfig(
+                enabled=cb_enabled,
+                mode=cb_mode,
+                command_thrash_limit=cb_thrash,
+                edit_churn_limit=cb_churn,
+                window_seconds=cb_window,
+            ),
+        ),
+        None,
+    )
 
 
 def _matches_path_glob(path_str: str, base_cwd: Optional[str], pattern: str) -> bool:
@@ -1269,7 +1604,14 @@ def _unwrap_command_prefix_ex(argv: list[str]) -> tuple[list[str], bool, list[st
         "HFY_PATTERNS_FILE",
         "HFY_PROTECT_HARNESS",
         "HFY_POLICY_FILE",
+        "HFY_AUDIT_FILE",
+        "HFY_AUDIT_DISABLED",
+        "HFY_STATE_DIR",
+        "HFY_TEST_STATE_DIR",
+        "HFY_SESSION_ID",
         "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "PYTHONSTARTUP",
     }
     while tokens:
         idx = 0
@@ -2133,6 +2475,24 @@ def is_protected_policy_target(file_path: str, base_cwd: str | None = None) -> b
     if (policy_root == resolved or policy_root in resolved.parents) and (
         resolved.name in POLICY_FILENAMES or resolved.name.startswith("policy.")
     ):
+        return True
+    return is_protected_state_target(file_path, base_cwd=base_cwd)
+
+
+def is_protected_state_target(file_path: str, base_cwd: str | None = None) -> bool:
+    """Unconditionally protect local audit log and circuit-breaker session state."""
+    if not file_path or not file_path.strip():
+        return False
+    resolved = _normalize_candidate_path(file_path.strip(), base_cwd=base_cwd)
+    env_audit = os.environ.get("HFY_AUDIT_FILE", "").strip()
+    if env_audit:
+        audit_res = Path(env_audit).expanduser().resolve(strict=False)
+        if resolved == audit_res or resolved == audit_res.with_name(audit_res.name + ".lock"):
+            return True
+    home = Path.home().resolve(strict=False)
+    xdg_state = Path(os.environ.get("XDG_STATE_HOME") or (home / ".local" / "state")).expanduser().resolve(strict=False)
+    state_root = (xdg_state / "agent-harness-kit").resolve(strict=False)
+    if resolved == state_root or state_root in resolved.parents:
         return True
     return False
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deterministic Machine Verification & Doctor Script
-# Usage: ./verify-machine.sh --target claude-code|antigravity|codex|opencode|t3code|both|all|auto [--skip-live] [--skip-tests]
+# Usage: ./verify-machine.sh --target claude-code|antigravity|codex|opencode|t3code|grok-build|copilot|both|all|auto [--skip-live] [--skip-tests]
 
 set -euo pipefail
 
@@ -28,7 +28,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         -h|--help)
-            echo "Usage: $0 --target claude-code|antigravity|codex|opencode|t3code|both|all|auto [--skip-live] [--skip-tests]" >&2
+            echo "Usage: $0 --target claude-code|antigravity|codex|opencode|t3code|grok-build|copilot|both|all|auto [--skip-live] [--skip-tests]" >&2
             exit 0
             ;;
         *)

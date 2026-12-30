@@ -30,6 +30,7 @@ if not sys.path or sys.path[0] != _SCRIPT_DIR:
     sys.path.insert(0, _SCRIPT_DIR)
 
 _SIBLING_CACHE: dict[str, Any] = {}
+_LAST_EVAL_META: dict[str, Any] = {"rule_id": "", "exempted_by": None}
 _ALLOWED_SIBLINGS = frozenset({"harness_packs", "harness_audit", "harness_loop_breaker", "harness_scan"})
 
 
@@ -2281,11 +2282,30 @@ def evaluate_command(
         if best_decision[0] == "deny":
             return best_decision
 
+    _domain_packs_active = bool(policy and (policy.effective_packs - {"core"}))
+    _packs_mod = _import_sibling("harness_packs") if _domain_packs_active else None
+
     for pipeline in pipelines:
         pipe_dec = _check_pipeline(pipeline)
         best_decision = _merge_decision(best_decision, pipe_dec)
         if best_decision[0] == "deny":
             return best_decision
+
+        if _packs_mod is not None and policy is not None:
+            p_dec, p_rule, p_reason, p_exempt = _packs_mod.evaluate_pipeline(
+                pipeline,
+                raw_command=command_line,
+                active_packs=policy.effective_packs,
+                global_packs=policy.global_layer.packs,
+                repo_packs=policy.repo_packs,
+                allow_pack_rules=policy.global_layer.allow_pack_rules,
+                base_cwd=current_cwd,
+            )
+            if p_rule:
+                _LAST_EVAL_META["rule_id"] = p_rule
+                _LAST_EVAL_META["exempted_by"] = p_exempt
+            if p_dec == "deny":
+                return "deny", p_reason
 
         for raw_argv in pipeline:
             try:
@@ -2369,8 +2389,26 @@ def evaluate_command(
             if reason:
                 return "deny", reason
 
-            # Declarative policy checks on normalized segment and path operands
+            # Opt-in fail-closed Domain Security Packs (Sprint 1 Workstream 1.1)
             norm_seg = shlex.join(argv)
+            if _packs_mod is not None and policy is not None:
+                pk_dec, pk_rule, pk_reason, pk_exempt = _packs_mod.evaluate_segment(
+                    argv,
+                    norm_seg,
+                    raw_command=command_line,
+                    active_packs=policy.effective_packs,
+                    global_packs=policy.global_layer.packs,
+                    repo_packs=policy.repo_packs,
+                    allow_pack_rules=policy.global_layer.allow_pack_rules,
+                    base_cwd=seg_cwd,
+                )
+                if pk_rule:
+                    _LAST_EVAL_META["rule_id"] = pk_rule
+                    _LAST_EVAL_META["exempted_by"] = pk_exempt
+                if pk_dec == "deny":
+                    return "deny", pk_reason
+
+            # Declarative policy checks on normalized segment and path operands
             pol_cmd_dec = evaluate_policy_command_segment(norm_seg, policy)
             best_decision = _merge_decision(best_decision, pol_cmd_dec)
             if best_decision[0] == "deny":

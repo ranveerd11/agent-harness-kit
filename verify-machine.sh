@@ -102,6 +102,20 @@ PY
 
 echo "=== [1/4] Runtime Health ==="
 python3 -c "import ssl, sys; assert sys.version_info >= (3, 9); print('Python OK:', sys.version.split()[0], ssl.OPENSSL_VERSION)"
+python3 - <<'PY'
+import os, stat
+from pathlib import Path
+home = Path.home().resolve(strict=False)
+xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
+state_dir = (Path(xdg_state).expanduser() if xdg_state else (home / ".local" / "state")).resolve(strict=False) / "agent-harness-kit"
+if state_dir.is_symlink():
+    raise SystemExit(f"Error: audit state dir is a symlink: {state_dir}")
+state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+probe = state_dir / ".verify-write-probe"
+probe.write_text("ok", encoding="utf-8")
+probe.unlink()
+print("Audit State Dir OK:", state_dir)
+PY
 if command -v node >/dev/null 2>&1; then
     echo "Node OK: $(node -v)"
 else

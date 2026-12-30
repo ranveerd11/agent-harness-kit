@@ -20,8 +20,26 @@
 
 ```yaml
 version: 1
-# Reserved for Phase 1 opt-in domain security packs (must be empty in Phase 0)
-packs: []
+# Opt-in fail-closed Domain Security Packs (canonical: core, infra, database, cloud, containers, publish; alias: package-publish)
+packs:
+  - core
+  - infra
+  - database
+  - cloud
+  - containers
+  - publish
+
+audit:
+  enabled: true       # Append PreToolUse/PostToolUse JSONL receipts to XDG_STATE_HOME/agent-harness-kit/audit.jsonl
+  hash_chain: true    # SHA-256 prev_hash -> entry_hash chain
+  required: false     # Global-only opt-in: set true to fail closed if audit.jsonl is unwritable
+
+circuit_breaker:
+  enabled: true
+  mode: enforce       # 'enforce' (mechanical deny) or 'advisory' (stderr warning; default on PreToolUse-only Codex)
+  command_thrash_limit: 4
+  edit_churn_limit: 6
+  window_seconds: 600
 
 deny:
   commands:
@@ -47,13 +65,21 @@ allow_safe_exceptions:
     - "fixtures/*.pem"
   allowed_branches:
     - "staging"
+  pack_rules:
+    - rule_id: pack.infra.terraform-apply-auto-approve
+      match: "^terraform apply -auto-approve -var-file=dev\\.tfvars$"
 ```
 
 ## Security Invariants
 
 1. **Strict Monotonicity**:
-   - Precedence: Built-in deny > Repo-local deny > Global deny > Global `allow_safe_exceptions` (cancels `global-custom` hits only) > Repo-local ask > Global ask > Allow.
-   - Repo-local `.harness-policy.*` files may **only tighten** protections. Any non-empty `allow_safe_exceptions` in a repo-local policy fails closed.
+   - Precedence: Built-in deny > Domain Security Packs > Repo-local deny > Global deny > Global `allow_safe_exceptions` > Repo-local ask > Global ask > Allow.
+   - Repo-local `.harness-policy.*` files may **only tighten** protections:
+     - `packs`: merged by set union (`package-publish` canonicalizes to `publish` at load; unknown packs fail closed).
+     - `allow_safe_exceptions` (including `pack_rules`): strictly forbidden in repo-local policies (fails closed).
+     - `allow_safe_exceptions.pack_rules`: global-only per-rule exemptions (`rule_id` + anchored `match`), applied **only** to globally-enabled packs (never weakens a pack enabled by repo-local policy or core built-ins), rejecting overly broad patterns and logging `exempted_by: "global"` in `audit.jsonl`.
+     - `audit`: repo-local policies cannot disable `enabled`, `hash_chain`, or `required`.
+     - `circuit_breaker`: repo-local policies cannot disable `enabled` or downgrade `mode` from `enforce` to `advisory`; limits merge via `min(command_thrash_limit)` / `min(edit_churn_limit)` (lower is tighter) and `max(window_seconds)` (wider rolling window is tighter).
    - `allow_safe_exceptions.commands` uses `re.fullmatch` on a single normalized command segment (never a whole compound command line), and can never weaken built-in fail-closed rules (`git push --force`, `git reset --hard`, secret paths, pipe-to-shell, forbidden attribution, harness self-protection).
 2. **Protocol-Aware `ask` Mapping**:
    - Claude Code emits native `permissionDecision: "ask"`.
@@ -63,8 +89,8 @@ allow_safe_exceptions:
 3. **Bounded Input & Self-Protection**:
    - Policy files must be regular files (`<= 64 KB`), with `<= 100` rules per list, regex length `<= 200` chars, and nested-quantifier ReDoS rejection. Command segments exceeding `8 KB` when command policy rules are active fail closed rather than silently truncating.
    - Path rules (`deny.paths`, `ask.paths`) are enforced on file Read/Write tools, MCP path arguments, shell redirection targets, and shell read/mutate binary operands.
-   - Global policy files, `HFY_POLICY_FILE`, and repo-local `.harness-policy.*` files are unconditionally protected from agent writes, deletes, moves, and redirections (even when `HFY_ALLOW_HARNESS_EDIT=1`).
-   - Inline `HFY_POLICY_FILE=` and `XDG_CONFIG_HOME=` overrides inside shell commands are blocked.
+   - Global policy files, `HFY_POLICY_FILE`, repo-local `.harness-policy.*` files, and `${XDG_STATE_HOME:-~/.local/state}/agent-harness-kit/` (`audit.jsonl` and `sessions/`) are unconditionally protected from agent writes, deletes, moves, and redirections (even when `HFY_ALLOW_HARNESS_EDIT=1`).
+   - Inline `HFY_POLICY_FILE=`, `HFY_AUDIT_*`, `HFY_SESSION_ID=`, `HFY_STATE_DIR=`, `XDG_CONFIG_HOME=`, `XDG_STATE_HOME=`, and `PYTHONSTARTUP=` overrides inside shell commands are blocked.
 
 ## Manual Recovery
 

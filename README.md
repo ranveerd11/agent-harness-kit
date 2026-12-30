@@ -39,8 +39,11 @@ AI coding agents are fast, but unconstrained tool loops can leak secrets, run de
 
 - **Destructive commands & pipe-to-shell**: Blocks `git push --force` / `-f` / `--mirror` / `--delete`, `git reset --hard`, `git clean -f`, `git commit --no-verify`, `rm -rf /` or `$HOME`, `eval`, remote pipe-to-shell (`curl ... | sh`, `wget -O- ... | zsh`, `base64 -d | sh`, `bash <(curl ...)`), and parser-evasion tricks (multi-line smuggling, mid-word `#`, `env`/`sudo`/`bash -c` wrappers).
 - **Secret exposure**: Blocks file and shell reads targeting `.env` / `.env.*` (while allowing `.env.example`, `.env.sample`, `.env.template`, `.env.test`, `.env.dist`), `~/.ssh`, `~/.aws`, `~/.gnupg`, private keys, `.netrc`, `.npmrc`, and `.pypirc`, paired with fail-open `PostToolUse` secret redaction across Claude Code, Antigravity CLI, and Grok Build.
-- **Declarative Policy (`policy.yaml` / `.toml` / `.json`)**: Add custom `deny` / `ask` rules and repo-local `.harness-policy.*` files with strict monotonicity (repo policies can only tighten, never weaken global rules). See [docs/policy.md](docs/policy.md).
-- **Harness self-tampering**: Blocks agent edits, mutating shell commands, and redirections targeting guard scripts, patterns, policy files, manifests, plugins, or hook configs across all 7 harness roots and repo `.github/hooks/agent-harness-guard.json`.
+- **Declarative Policy & Opt-In Domain Security Packs (`policy.yaml` / `.toml` / `.json`)**: Add custom `deny` / `ask` rules, repo-local `.harness-policy.*` files with strict monotonicity, and 5 opt-in fail-closed Domain Security Packs (`infra`, `database`, `cloud`, `containers`, `publish`) with remediation hints and scoped global exemptions. See [docs/policy.md](docs/policy.md).
+- **Verifiable Local Audit Receipts (`harness-kit audit`)**: Append-only `0600` SHA-256 hash-chained JSONL log (`~/.local/state/agent-harness-kit/audit.jsonl`) with scrubbed previews, p50/p95 latency summaries, cryptographic `--verify-chain`, and `json`/`csv`/`sarif` exports.
+- **Tier-0 Runaway-Loop Circuit Breaker**: Per-session sliding-window command-thrash (`N=4`) and edit-churn (`M=6`) detector that protects legitimate TDD edit-test cycles and halts stuck loops at 0 tokens with a Tier-3 `--checkpoint rabbit-hole` escalation directive.
+- **Offline Pre-Session Repo Scanner (`harness-kit scan`)**: Fast, zero-dependency static scanner catching rogue repo-local hooks, shadow MCP servers, hidden BiDi/Tag Unicode or HTML-comment prompt injections, and suspicious install scripts before launching an agent in an untrusted repo.
+- **Harness self-tampering**: Blocks agent edits, mutating shell commands, and redirections targeting guard scripts, sibling modules, patterns, policy files, local audit/session state, manifests, plugins, or hook configs across all 7 harness roots and repo `.github/hooks/agent-harness-guard.json`.
 - **Read-only subagent RBAC**: Child scouts and advisors run with `HFY_TIER_DEPTH=1` and `HFY_TIER_ROLE=scout|advisor`, mechanically denying non-read-only tools and preventing recursive dispatch loops.
 - **Clean commit & PR hygiene**: Blocks forbidden tool attribution in `git commit`, `gh pr/issue`, and repo-local Git `commit-msg` hooks.
 
@@ -66,11 +69,15 @@ See [docs/harnesses.md](docs/harnesses.md) for the full Control-Plane Adapter Co
 # Zero-clone via uvx:
 uvx agent-harness-kit install --target auto
 uvx agent-harness-kit doctor --target auto
+uvx agent-harness-kit scan /path/to/untrusted-repo
+uvx agent-harness-kit audit --since 7d --verify-chain
 
 # Or install persistently via pipx:
 pipx install agent-harness-kit
 harness-kit install --target auto
 harness-kit init-repo --target universal .
+harness-kit scan . --format sarif
+harness-kit audit --since 7d --format table
 
 # Or via Homebrew (from HEAD):
 brew install --HEAD packaging/homebrew/agent-harness-kit.rb

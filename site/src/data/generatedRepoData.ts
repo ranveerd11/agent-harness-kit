@@ -23,8 +23,8 @@ export const PINNED_VERSIONS = {
 export const REPO_STATS = {
   "skillCount": 20,
   "ruleCount": 2,
-  "testSuites": 10,
-  "testCases": 71,
+  "testSuites": 15,
+  "testCases": 113,
   "attributionPatternCount": 12,
   "scrubberPatternCount": 21,
   "targetCount": 7
@@ -60,8 +60,8 @@ export const MODELS_BY_TARGET: Record<string, Record<string, string>> = {
     "CROSS_VENDOR_ADVISOR_CMD": ""
   },
   "antigravity": {
-    "BUILDER_MODEL_ID": "gemini-4-neon-medium",
-    "BUILDER_MODEL_DISPLAY": "Gemini Neon (Medium)",
+    "BUILDER_MODEL_ID": "gemini-4-neon-high",
+    "BUILDER_MODEL_DISPLAY": "Gemini Neon (High)",
     "SCOUT_MODEL_ID": "gemini-helium-high",
     "SCOUT_MODEL_DISPLAY": "Gemini Helium (High)",
     "REVIEW_MODEL_ID": "gemini-4-neon-high",

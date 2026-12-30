@@ -18,10 +18,20 @@ guarantee bounded latency within hook timeouts.
 
 from __future__ import annotations
 
+import importlib
 import json
+import os
+from pathlib import Path
 import re
 import sys
+import time
 from typing import Any
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if not sys.path or sys.path[0] != _SCRIPT_DIR:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+AUDIT_ONLY_PROTOCOLS = frozenset({"opencode", "copilot", "codex"})
 
 MAX_SCAN_CHARS = 2_000_000
 OVERSIZE_WINDOW_CHARS = 1_000_000
@@ -213,8 +223,12 @@ def _scrub_structured(value: Any) -> tuple[Any, bool]:
 
 
 def _detect_protocol(payload: dict[str, Any], explicit_protocol: str | None) -> str:
-    if explicit_protocol in {"agy", "claude", "grok"}:
+    if explicit_protocol in {"agy", "claude", "grok", "opencode", "copilot", "codex"}:
         return explicit_protocol
+    if payload.get("protocol") in {"opencode", "copilot", "codex"}:
+        return str(payload["protocol"])
+    if "toolName" in payload and ("workingDirectory" in payload or "toolArgs" in payload):
+        return "copilot"
     if "tool_name" in payload or "tool_response" in payload:
         return "claude"
     if "toolOutput" in payload or "tool_output" in payload:
@@ -226,6 +240,65 @@ def _detect_protocol(payload: dict[str, Any], explicit_protocol: str | None) -> 
     if payload.get("hookEventName") in {"PostToolUse", "AfterShellExecution", "postToolUse", "afterShellExecution"} and "output" in payload:
         return "grok"
     return "agy"
+
+
+def _extract_post_meta(payload: dict[str, Any]) -> tuple[str, str, str, str]:
+    tool_name = str(
+        payload.get("tool_name")
+        or payload.get("toolName")
+        or payload.get("tool")
+        or ((payload.get("toolCall") or {}).get("name") if isinstance(payload.get("toolCall"), dict) else "")
+        or ""
+    )
+    session_id = str(
+        payload.get("session_id")
+        or payload.get("sessionId")
+        or payload.get("conversation_id")
+        or payload.get("conversationId")
+        or ""
+    )[:128]
+    repo_root = str(
+        payload.get("cwd")
+        or payload.get("workingDirectory")
+        or ((payload.get("workspacePaths") or [""])[0] if isinstance(payload.get("workspacePaths"), list) and payload.get("workspacePaths") else "")
+        or os.getcwd()
+    )
+    tier_role = os.environ.get("HFY_TIER_ROLE", "").strip().lower()
+    return tool_name, session_id, repo_root, tier_role
+
+
+def _record_post_audit_fail_open(
+    *,
+    protocol: str,
+    payload: dict[str, Any],
+    preview_source: str,
+    changed: bool,
+    enforcement: str,
+    t0_mono: float,
+) -> None:
+    """Best-effort PostToolUse audit logging; errors NEVER suppress redaction output."""
+    try:
+        audit_path = Path(__file__).resolve().parent / "harness_audit.py"
+        if not audit_path.is_file():
+            return
+        audit_mod = importlib.import_module("harness_audit")
+        tool_name, session_id, repo_root, tier_role = _extract_post_meta(payload)
+        audit_mod.record_audit_event(
+            event="PostToolUse",
+            harness=protocol,
+            repo_root=repo_root,
+            session_id=session_id,
+            tier_role=tier_role,
+            tool_name=tool_name,
+            raw_command=preview_source[:1024],
+            decision="scrub" if changed else "allow",
+            rule_id="scrubber.redacted" if changed else "",
+            latency_ms=(time.monotonic() - t0_mono) * 1000.0,
+            enforcement=enforcement,
+            required=False,
+        )
+    except Exception:
+        pass
 
 
 def _parse_protocol_arg(argv: list[str]) -> str | None:
@@ -247,6 +320,7 @@ def _emit(payload: dict[str, Any]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     try:
+        t0_mono = time.monotonic()
         cli_args = argv if argv is not None else sys.argv[1:]
         explicit_proto = _parse_protocol_arg(cli_args)
 
@@ -259,10 +333,35 @@ def main(argv: list[str] | None = None) -> int:
 
         protocol = _detect_protocol(payload, explicit_proto)
 
+        if protocol in AUDIT_ONLY_PROTOCOLS:
+            obs_text = payload.get("toolOutput") or payload.get("output") or payload.get("result") or ""
+            if not isinstance(obs_text, str):
+                obs_text = json.dumps(obs_text)
+            _record_post_audit_fail_open(
+                protocol=protocol,
+                payload=payload,
+                preview_source=obs_text,
+                changed=False,
+                enforcement="none",
+                t0_mono=t0_mono,
+            )
+            return _emit({})
+
         if protocol == "claude":
             if "tool_response" not in payload or payload["tool_response"] is None:
                 return _emit({})
             redacted_val, changed = _scrub_structured(payload["tool_response"])
+            preview_src = (
+                redacted_val if isinstance(redacted_val, str) else json.dumps(redacted_val)
+            )
+            _record_post_audit_fail_open(
+                protocol=protocol,
+                payload=payload,
+                preview_source=preview_src,
+                changed=changed,
+                enforcement="enforced",
+                t0_mono=t0_mono,
+            )
             if not changed:
                 return _emit({})
             hso: dict[str, Any] = {
@@ -283,6 +382,14 @@ def main(argv: list[str] | None = None) -> int:
             if not isinstance(raw_out, str) or not raw_out:
                 return _emit({})
             redacted, changed = scrub_text(raw_out)
+            _record_post_audit_fail_open(
+                protocol=protocol,
+                payload=payload,
+                preview_source=redacted,
+                changed=changed,
+                enforcement="enforced",
+                t0_mono=t0_mono,
+            )
             if changed:
                 return _emit({"updatedToolOutput": redacted})
             return _emit({})
@@ -292,6 +399,14 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(result, str) or not result:
             return _emit({})
         redacted, changed = scrub_text(result)
+        _record_post_audit_fail_open(
+            protocol=protocol,
+            payload=payload,
+            preview_source=redacted,
+            changed=changed,
+            enforcement="enforced",
+            t0_mono=t0_mono,
+        )
         if changed:
             return _emit({"overwriteResult": redacted})
         return _emit({})

@@ -6,6 +6,7 @@ Supports:
   harness-kit verify [--target ...] [--skip-live] [--skip-tests]
   harness-kit doctor [--target ...]
   harness-kit init-repo [--target ...] [--dry-run] [project_path]
+  harness-kit audit [--since 7d] [--verify-chain] [--format table|json|csv|sarif]
   harness-kit --version
 """
 
@@ -66,6 +67,14 @@ def _run_bash_script(script_path: Path, args: list[str]) -> int:
     return proc.returncode
 
 
+def _run_python_script(script_path: Path, args: list[str]) -> int:
+    if not script_path.is_file():
+        sys.stderr.write(f"Error: Required script missing in bundle: {script_path}\n")
+        return 2
+    proc = subprocess.run([sys.executable, str(script_path), *args], check=False)
+    return proc.returncode
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="harness-kit",
@@ -96,6 +105,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--target", default="universal", help="Target profile for project bootstrap.")
     p_init.add_argument("--dry-run", action="store_true", help="Preview repo setup without modifying files.")
     p_init.add_argument("project_path", nargs="?", default=".", help="Path to target repository (default: '.').")
+
+    p_aud = sub.add_parser("audit", help="Inspect and verify SHA-256 hash-chained local audit receipts.")
+    p_aud.add_argument("--file", default=None, help="Path to audit.jsonl override.")
+    p_aud.add_argument("--since", default=None, help="Filter window (e.g. 7d, 24h, 2w, or ISO date).")
+    p_aud.add_argument("--verify-chain", action="store_true", help="Verify cryptographic hash chain integrity.")
+    p_aud.add_argument("--format", choices=("table", "json", "csv", "sarif"), default="table", help="Output format.")
+    p_aud.add_argument("--decision", default=None, help="Filter by decision (allow, deny, ask, scrub).")
+    p_aud.add_argument("--rule", default=None, help="Filter by rule_id prefix.")
+    p_aud.add_argument("--limit", type=int, default=None, help="Limit to most recent N matching entries.")
 
     return parser
 
@@ -145,6 +163,22 @@ def main(argv: Optional[list[str]] = None) -> int:
             args.append("--dry-run")
         args.append(ns.project_path)
         return _run_bash_script(root / "core" / "templates" / "setup-project.sh", args)
+
+    if ns.subcommand == "audit":
+        args: list[str] = ["--format", ns.format]
+        if ns.file:
+            args.extend(["--file", ns.file])
+        if ns.since:
+            args.extend(["--since", ns.since])
+        if ns.verify_chain:
+            args.append("--verify-chain")
+        if ns.decision:
+            args.extend(["--decision", ns.decision])
+        if ns.rule:
+            args.extend(["--rule", ns.rule])
+        if ns.limit is not None:
+            args.extend(["--limit", str(ns.limit)])
+        return _run_python_script(root / "core" / "scripts" / "harness_audit.py", args)
 
     parser.print_help()
     return 2

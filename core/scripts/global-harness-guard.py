@@ -2699,7 +2699,96 @@ def parse_tool_call(payload: dict, explicit_protocol: Optional[str] = None) -> T
     return None
 
 
+def _infer_rule_id(decision: str, reason: str, explicit_rule_id: str) -> str:
+    if explicit_rule_id:
+        return explicit_rule_id
+    if decision == "allow":
+        return ""
+    m = re.match(r"^\[([a-z0-9._-]+)\]", reason or "")
+    if m:
+        return m.group(1)
+    low = (reason or "").lower()
+    if "read-only tier role" in low:
+        return "core.rbac.read-only"
+    if "sensitive secret" in low or "sensitive credential" in low:
+        return "core.secret.path"
+    if "protected policy" in low:
+        return "core.policy.self-protect"
+    if "protected harness" in low:
+        return "core.harness.self-protect"
+    if "pipe-to-shell" in low or "stdin execution" in low:
+        return "core.shell.pipe-to-shell"
+    if "force-push" in low or "git push" in low:
+        return "core.git.push"
+    if "git reset" in low or "git clean" in low:
+        return "core.git.destructive"
+    if "attribution" in low:
+        return "core.attribution.forbidden"
+    if "policy" in low:
+        return "core.policy.custom"
+    return f"core.guard.{decision}"
+
+
+def _extract_session_id(payload: dict) -> str:
+    for key in ("session_id", "sessionId", "conversation_id", "conversationId"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()[:128]
+    return ""
+
+
+def _record_pre_tool_audit(
+    *,
+    policy: Optional[EffectivePolicy],
+    harness: str,
+    repo_root: str,
+    session_id: str,
+    tier_role: str,
+    tool_name: str,
+    raw_command: str,
+    decision: str,
+    reason: str,
+    t0_mono: float,
+) -> tuple[str, str]:
+    """Record PreToolUse audit entry. Fails closed only when audit.required=True."""
+    if policy is not None and not policy.audit.enabled:
+        return decision, reason
+    required = bool(policy.audit.required) if policy is not None else False
+    hash_chain = bool(policy.audit.hash_chain) if policy is not None else True
+    rule_id = _infer_rule_id(decision, reason, str(_LAST_EVAL_META.get("rule_id") or ""))
+    exempted_by = _LAST_EVAL_META.get("exempted_by")
+    latency_ms = (time.monotonic() - t0_mono) * 1000.0
+    try:
+        audit_mod = _import_sibling("harness_audit")
+        ok, err_msg = audit_mod.record_audit_event(
+            event="PreToolUse",
+            harness=harness,
+            repo_root=repo_root,
+            session_id=session_id,
+            tier_role=tier_role,
+            tool_name=tool_name,
+            raw_command=raw_command,
+            decision=decision,
+            rule_id=rule_id,
+            latency_ms=latency_ms,
+            enforcement="enforced",
+            exempted_by=exempted_by,
+            hash_chain=hash_chain,
+            required=required,
+        )
+        if not ok and required:
+            return "deny", f"[core.audit.required] {err_msg}"
+    except Exception as exc:
+        if required:
+            return "deny", f"[core.audit.required] Audit module failed ({exc}); failing closed."
+        sys.stderr.write(f"Warning: audit logging unavailable: {exc}\n")
+    return decision, reason
+
+
 def _run_main(cli_args: list[str]) -> int:
+    t0_mono = time.monotonic()
+    _LAST_EVAL_META["rule_id"] = ""
+    _LAST_EVAL_META["exempted_by"] = None
     explicit_proto, rest_args = _parse_protocol_flag(cli_args)
     if len(rest_args) == 2 and rest_args[0] == "--commit-msg":
         return check_commit_msg_file(Path(rest_args[1]))
@@ -2724,8 +2813,7 @@ def _run_main(cli_args: list[str]) -> int:
         return emit(err_proto, "deny", "Unrecognized or invalid hook payload schema rejected by global safety gate.", is_error=(err_proto != "copilot"))
 
     tier_role = os.environ.get("HFY_TIER_ROLE", "").strip().lower()
-    if tier_role in {"scout", "advisor"} and tc.tool_name not in READ_ONLY_ALLOWED_TOOLS:
-        return emit(tc.protocol, "deny", f"Read-only tier role '{tier_role}' cannot invoke tool '{tc.tool_name}'.")
+    session_id = _extract_session_id(payload)
 
     workspaces = payload.get("workspacePaths") or []
     default_cwd = (
@@ -2741,46 +2829,67 @@ def _run_main(cli_args: list[str]) -> int:
             )
         )
     )
+    cwd_path = Path(default_cwd).resolve(strict=False)
+    repo_root = str(_find_git_root(cwd_path) or cwd_path)
+    raw_preview_input = tc.command or tc.file_path or json.dumps(tc.raw_args, sort_keys=True)[:512]
+
+    def _finish(decision: str, reason: str = "", pol: Optional[EffectivePolicy] = None) -> int:
+        final_dec, final_reason = _record_pre_tool_audit(
+            policy=pol,
+            harness=tc.protocol,
+            repo_root=repo_root,
+            session_id=session_id,
+            tier_role=tier_role,
+            tool_name=tc.tool_name,
+            raw_command=raw_preview_input,
+            decision=decision,
+            reason=reason,
+            t0_mono=t0_mono,
+        )
+        return emit(tc.protocol, final_dec, final_reason)
+
+    if tier_role in {"scout", "advisor"} and tc.tool_name not in READ_ONLY_ALLOWED_TOOLS:
+        return _finish("deny", f"Read-only tier role '{tier_role}' cannot invoke tool '{tc.tool_name}'.")
 
     policy, policy_err = load_effective_policy(default_cwd=default_cwd)
     if policy_err:
-        return emit(tc.protocol, "deny", policy_err)
+        return _finish("deny", policy_err)
 
     if tc.tool_name in FILE_READ_TOOLS or tc.tool_name in FILE_WRITE_TOOLS:
         if tc.file_path and is_sensitive_secret_path(tc.file_path, base_cwd=default_cwd):
-            return emit(tc.protocol, "deny", f"Accessing sensitive secret file '{tc.file_path}' is blocked by global harness.")
+            return _finish("deny", f"Accessing sensitive secret file '{tc.file_path}' is blocked by global harness.", policy)
 
     if tc.tool_name in FILE_WRITE_TOOLS:
         if tc.file_path and is_protected_policy_target(tc.file_path, base_cwd=default_cwd):
-            return emit(tc.protocol, "deny", f"Protected policy file '{tc.file_path}' cannot be modified by an agent.")
+            return _finish("deny", f"Protected policy file '{tc.file_path}' cannot be modified by an agent.", policy)
         protect_enabled = (
             os.environ.get("HFY_PROTECT_HARNESS") == "1"
             or os.environ.get("HFY_ALLOW_HARNESS_EDIT") != "1"
         )
         if protect_enabled and is_protected_harness_target(tc.file_path, base_cwd=default_cwd):
-            return emit(tc.protocol, "deny", f"Protected harness file '{tc.file_path}' cannot be modified by an agent.")
+            return _finish("deny", f"Protected harness file '{tc.file_path}' cannot be modified by an agent.", policy)
 
     if tc.tool_name in FILE_READ_TOOLS or tc.tool_name in FILE_WRITE_TOOLS:
         pol_dec, pol_reason = evaluate_policy_path(tc.file_path, default_cwd, policy)
         if pol_dec != "allow":
-            return emit(tc.protocol, pol_dec, pol_reason)
+            return _finish(pol_dec, pol_reason, policy)
 
     if tc.tool_name == "call_mcp_tool":
         decision, reason = check_mcp_tool_call(tc.raw_args, default_cwd=default_cwd, policy=policy)
-        return emit(tc.protocol, decision, reason)
+        return _finish(decision, reason, policy)
 
     if DIRECT_MCP_TOOL_RE.match(tc.tool_name):
         decision, reason = _inspect_mcp_payload(tc.tool_name, tc.raw_args, default_cwd=default_cwd, policy=policy)
-        return emit(tc.protocol, decision, reason)
+        return _finish(decision, reason, policy)
 
     if tc.tool_name not in SHELL_TOOL_NAMES:
-        return emit(tc.protocol, "allow")
+        return _finish("allow", "", policy)
 
     if tc.command == "__INVALID__":
-        return emit(tc.protocol, "deny", "Invalid command argument type.")
+        return _finish("deny", "Invalid command argument type.", policy)
 
     decision, reason = evaluate_command(tc.command, default_cwd=default_cwd, policy=policy, policy_loaded=True)
-    return emit(tc.protocol, decision, reason)
+    return _finish(decision, reason, policy)
 
 
 def main(argv: list[str] | None = None) -> int:

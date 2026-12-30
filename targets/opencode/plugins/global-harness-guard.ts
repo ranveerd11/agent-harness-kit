@@ -58,6 +58,7 @@ export const GlobalHarnessGuardPlugin = async () => {
   const configRoot = resolveConfigRoot();
   const guardScript = path.join(configRoot, "scripts", "global-harness-guard.py");
   const pushGateScript = path.join(configRoot, "scripts", "openqodex-push-gate.py");
+  const scrubberScript = path.join(configRoot, "scripts", "post-tool-secret-scrubber.py");
 
   return {
     "tool.execute.before": async (
@@ -67,6 +68,7 @@ export const GlobalHarnessGuardPlugin = async () => {
       const payload = {
         protocol: "opencode",
         hook: "tool.execute.before",
+        session_id: input.sessionID ?? "",
         tool: input.tool,
         args: output?.args ?? {},
         cwd: process.cwd(),
@@ -92,6 +94,36 @@ export const GlobalHarnessGuardPlugin = async () => {
             : "Blocked by OpenQodex pre-push gate.";
           throw new Error(reason);
         }
+      }
+    },
+    "tool.execute.after": async (
+      input: { tool: string; sessionID?: string; callID?: string },
+      output: { title?: string; output?: string; metadata?: Record<string, unknown> }
+    ) => {
+      // Observation-only fail-open PostToolUse audit and progress hook (enforcement: none)
+      try {
+        if (!fs.existsSync(scrubberScript)) {
+          return;
+        }
+        const payload = {
+          protocol: "opencode",
+          hook: "tool.execute.after",
+          session_id: input.sessionID ?? "",
+          tool: input.tool,
+          output: typeof output?.output === "string" ? output.output.slice(0, 4096) : "",
+          cwd: process.cwd(),
+        };
+        spawnSync("python3", [scrubberScript, "--protocol", "opencode"], {
+          input: JSON.stringify(payload),
+          encoding: "utf-8",
+          timeout: 5_000,
+          env: {
+            ...process.env,
+            HARNESS_ROOT: configRoot,
+          },
+        });
+      } catch {
+        // Fail open on observation-only audit errors
       }
     },
   };

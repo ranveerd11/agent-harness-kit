@@ -8,6 +8,14 @@
         "failClosed": true,
         "timeout": 10
       }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "if command -v python3 >/dev/null 2>&1 && [ -f \"${COPILOT_HOME:-$HOME/.copilot}/scripts/post-tool-secret-scrubber.py\" ]; then python3 \"${COPILOT_HOME:-$HOME/.copilot}/scripts/post-tool-secret-scrubber.py\" --protocol copilot; else printf '{}\\n'; fi",
+        "failClosed": false,
+        "timeout": 5
+      }
     ]
   }
 }

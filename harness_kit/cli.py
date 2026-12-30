@@ -7,6 +7,7 @@ Supports:
   harness-kit doctor [--target ...]
   harness-kit init-repo [--target ...] [--dry-run] [project_path]
   harness-kit audit [--since 7d] [--verify-chain] [--format table|json|csv|sarif]
+  harness-kit scan [path] [--format text|json|sarif] [--fail-on critical|high|medium]
   harness-kit --version
 """
 
@@ -115,6 +116,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_aud.add_argument("--rule", default=None, help="Filter by rule_id prefix.")
     p_aud.add_argument("--limit", type=int, default=None, help="Limit to most recent N matching entries.")
 
+    p_scan = sub.add_parser("scan", help="Scan an untrusted repository for rogue hooks, shadow MCPs, and prompt injection.")
+    p_scan.add_argument("target_path", nargs="?", default=".", help="Path to repository to scan (default: '.').")
+    p_scan.add_argument("--format", choices=("text", "json", "sarif"), default="text", help="Output format.")
+    p_scan.add_argument("--fail-on", choices=("critical", "high", "medium"), default="medium", help="Minimum severity to fail on.")
+
     return parser
 
 
@@ -179,6 +185,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         if ns.limit is not None:
             args.extend(["--limit", str(ns.limit)])
         return _run_python_script(root / "core" / "scripts" / "harness_audit.py", args)
+
+    if ns.subcommand == "scan":
+        args = [ns.target_path, "--format", ns.format, "--fail-on", ns.fail_on]
+        return _run_python_script(root / "core" / "scripts" / "harness_scan.py", args)
 
     parser.print_help()
     return 2

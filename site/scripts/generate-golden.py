@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -318,10 +319,19 @@ def _run_scrubber(vec: dict) -> dict:
 
 
 def main() -> int:
-    golden = {
-        "guard": [_run_guard(v) for v in _build_guard_vectors()],
-        "scrubber": [_run_scrubber(v) for v in _build_scrubber_vectors()],
-    }
+    with tempfile.TemporaryDirectory() as tmp_state:
+        prev_state = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = tmp_state
+        try:
+            golden = {
+                "guard": [_run_guard(v) for v in _build_guard_vectors()],
+                "scrubber": [_run_scrubber(v) for v in _build_scrubber_vectors()],
+            }
+        finally:
+            if prev_state is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = prev_state
     serialized = json.dumps(golden, indent=2) + "\n"
     if "--check" in sys.argv:
         if not GOLDEN_PATH.is_file():

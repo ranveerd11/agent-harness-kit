@@ -14,7 +14,6 @@ Zero-dependency stdlib implementation:
 
 from __future__ import annotations
 
-import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
@@ -642,6 +641,8 @@ def _format_sarif(entries: list[dict[str, Any]]) -> str:
 
 
 def cli_main(argv: Optional[list[str]] = None) -> int:
+    import argparse
+
     parser = argparse.ArgumentParser(
         prog="harness-kit audit",
         description="Inspect and verify tamper-evident SHA-256 hash-chained local audit receipts.",

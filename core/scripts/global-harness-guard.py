@@ -2834,6 +2834,36 @@ def _run_main(cli_args: list[str]) -> int:
     raw_preview_input = tc.command or tc.file_path or json.dumps(tc.raw_args, sort_keys=True)[:512]
 
     def _finish(decision: str, reason: str = "", pol: Optional[EffectivePolicy] = None) -> int:
+        if decision == "allow" and (pol is None or pol.circuit_breaker.enabled):
+            cb_cfg = pol.circuit_breaker if pol is not None else CircuitBreakerConfig()
+            explicit_enforce = pol is not None and pol.circuit_breaker.mode == "enforce"
+            eff_mode = cb_cfg.mode if cb_cfg.mode is not None else ("advisory" if tc.protocol == "codex" else "enforce")
+            cb_file_exists = (Path(__file__).resolve().parent / "harness_loop_breaker.py").is_file()
+            if cb_file_exists or explicit_enforce:
+                try:
+                    cb_mod = _import_sibling("harness_loop_breaker")
+                    cb_dec, cb_rule, cb_reason = cb_mod.check_and_record_pre_tool(
+                        harness=tc.protocol,
+                        repo_root=repo_root,
+                        session_id=session_id,
+                        tool_name=tc.tool_name,
+                        command=tc.command,
+                        file_path=tc.file_path,
+                        mode=eff_mode,
+                        command_thrash_limit=cb_cfg.command_thrash_limit,
+                        edit_churn_limit=cb_cfg.edit_churn_limit,
+                        window_seconds=cb_cfg.window_seconds,
+                    )
+                    if cb_rule:
+                        _LAST_EVAL_META["rule_id"] = cb_rule
+                    if cb_dec != "allow":
+                        decision, reason = cb_dec, cb_reason
+                except Exception as exc:
+                    if explicit_enforce or cb_file_exists:
+                        decision, reason = "deny", f"[breaker.module-error] Circuit breaker module error ({exc}); failing closed."
+                    else:
+                        sys.stderr.write(f"Warning: circuit breaker unavailable: {exc}\n")
+
         final_dec, final_reason = _record_pre_tool_audit(
             policy=pol,
             harness=tc.protocol,

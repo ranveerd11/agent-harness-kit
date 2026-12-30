@@ -278,25 +278,38 @@ def _record_post_audit_fail_open(
 ) -> None:
     """Best-effort PostToolUse audit logging; errors NEVER suppress redaction output."""
     try:
-        audit_path = Path(__file__).resolve().parent / "harness_audit.py"
-        if not audit_path.is_file():
-            return
-        audit_mod = importlib.import_module("harness_audit")
         tool_name, session_id, repo_root, tier_role = _extract_post_meta(payload)
-        audit_mod.record_audit_event(
-            event="PostToolUse",
-            harness=protocol,
-            repo_root=repo_root,
-            session_id=session_id,
-            tier_role=tier_role,
-            tool_name=tool_name,
-            raw_command=preview_source[:1024],
-            decision="scrub" if changed else "allow",
-            rule_id="scrubber.redacted" if changed else "",
-            latency_ms=(time.monotonic() - t0_mono) * 1000.0,
-            enforcement=enforcement,
-            required=False,
-        )
+        audit_path = Path(__file__).resolve().parent / "harness_audit.py"
+        if audit_path.is_file():
+            audit_mod = importlib.import_module("harness_audit")
+            audit_mod.record_audit_event(
+                event="PostToolUse",
+                harness=protocol,
+                repo_root=repo_root,
+                session_id=session_id,
+                tier_role=tier_role,
+                tool_name=tool_name,
+                raw_command=preview_source[:1024],
+                decision="scrub" if changed else "allow",
+                rule_id="scrubber.redacted" if changed else "",
+                latency_ms=(time.monotonic() - t0_mono) * 1000.0,
+                enforcement=enforcement,
+                required=False,
+            )
+        cb_path = Path(__file__).resolve().parent / "harness_loop_breaker.py"
+        if cb_path.is_file():
+            cb_mod = importlib.import_module("harness_loop_breaker")
+            exit_code = payload.get("exitCode") if isinstance(payload.get("exitCode"), int) else (
+                payload.get("exit_code") if isinstance(payload.get("exit_code"), int) else None
+            )
+            cb_mod.record_post_tool_progress(
+                harness=protocol,
+                repo_root=repo_root,
+                session_id=session_id,
+                tool_name=tool_name,
+                output_text=preview_source[:4096],
+                exit_code=exit_code,
+            )
     except Exception:
         pass
 

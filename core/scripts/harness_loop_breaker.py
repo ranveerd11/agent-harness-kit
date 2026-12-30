@@ -80,7 +80,7 @@ VERIFICATION_CMD_RE = re.compile(
     r"go\s+(?:test|vet|build)|npm\s+(?:test|run\s+(?:test|lint|check|build|typecheck))|"
     r"pnpm\s+(?:test|run\s+(?:test|lint|check|build))|yarn\s+(?:test|lint|build)|"
     r"make\s+(?:test|check|lint|build|site-test|site-check)|python3?\s+-m\s+(?:pytest|unittest|mypy|ruff)|"
-    r"uv\s+run\b.*\bpytest\b|git\s+(?:commit|diff|status))\b",
+    r"uv\s+run\b.*\bpytest\b|git\s+commit)\b",
     re.IGNORECASE,
 )
 

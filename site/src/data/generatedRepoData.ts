@@ -15,8 +15,8 @@ export interface RuleEntry {
 }
 
 export const PINNED_VERSIONS = {
-  "CONTEXT_MODE_VERSION": "2.2.24",
-  "OPENQODEX_VERSION": "0.12.0",
+  "CONTEXT_MODE_VERSION": "2.2.25",
+  "OPENQODEX_VERSION": "0.32.0",
   "REA_AGENTS_VERSION": "6.4.0"
 } as const;
 

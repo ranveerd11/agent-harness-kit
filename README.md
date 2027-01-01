@@ -2,7 +2,7 @@
 
 Reproducible, cross-platform **Asymmetric 4-Tier Engineering Harness**, **OS-level sandbox orchestrator**, and **fail-closed safety guardrails** for terminal and desktop AI coding agents. Provision any macOS, Linux, or WSL2 machine deterministically from a single zero-dependency repository.
 
-![agent-harness-kit terminal workflow demo](docs/assets/demo-terminal.svg)
+![agent-harness-kit terminal workflow demo](docs/assets/demo-terminal.gif)
 
 ## Why agent-harness-kit?
 

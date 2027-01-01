@@ -96,7 +96,7 @@ if [[ "$ROLE" == "openqodex-review" ]]; then
         if [[ -n "$OQ_BIN" ]]; then
             exec "$OQ_BIN" review "${EXTRA_ARGS[@]}"
         else
-            exec npx -y openqodex@0.12.0 review "${EXTRA_ARGS[@]}"
+            exec npx -y openqodex@0.32.0 review "${EXTRA_ARGS[@]}"
         fi
     )
 fi

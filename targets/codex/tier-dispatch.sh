@@ -195,7 +195,7 @@ except subprocess.TimeoutExpired:
             if [[ -n "$OQ_BIN" ]]; then
                 exec "$OQ_BIN" review "$@"
             else
-                exec npx -y "openqodex@0.12.0" review "$@"
+                exec npx -y "openqodex@0.32.0" review "$@"
             fi
         )
         ;;

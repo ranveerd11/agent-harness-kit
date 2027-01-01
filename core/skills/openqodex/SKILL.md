@@ -34,7 +34,7 @@ $HARNESS_ROOT/scripts/tier-dispatch.sh openqodex-review --cwd "$(pwd)" -- --all
 ```
 
 > [!NOTE]
-> Under the hood, `tier-dispatch.sh openqodex-review` runs the harness review bridge (for example `openqodex-agy-review.py` on Antigravity or `npx -y openqodex@0.12.0 review` on Claude Code/Codex/OpenCode), which:
+> Under the hood, `tier-dispatch.sh openqodex-review` runs the harness review bridge (for example `openqodex-agy-review.py` on Antigravity or `npx -y openqodex@0.32.0 review` on Claude Code/Codex/OpenCode), which:
 > 1. Runs all 22 deterministic scanners + AST impact graph and generates `brief.md`.
 > 2. Evaluates `brief.md` headlessly on `REVIEW_MODEL_ID` (falling back to `SCOUT_MODEL_ID`) with strict schema validation.
 > 3. Finalizes `report.html`, `report.md`, and the signed `~/.openqodex/receipts/` push-gate receipt.
@@ -54,11 +54,11 @@ Do not alter code before the developer responds, unless they explicitly stated e
 ### 4. Inspect Detailed Findings
 Print the comprehensive details and remediation steps for the chosen findings:
 ```bash
-npx -y openqodex@0.12.0 findings 1,3
+npx -y openqodex@0.32.0 findings 1,3
 ```
 Or for all findings:
 ```bash
-npx -y openqodex@0.12.0 findings all
+npx -y openqodex@0.32.0 findings all
 ```
 
 ### 5. Remediate & Re-evaluate
@@ -90,9 +90,9 @@ OpenQodex provides 20 AST code intelligence tools through its MCP server (`openq
 
 CLI Equivalent:
 ```bash
-npx -y openqodex@0.12.0 graph callers <symbol>
-npx -y openqodex@0.12.0 graph impact
-npx -y openqodex@0.12.0 graph status
+npx -y openqodex@0.32.0 graph callers <symbol>
+npx -y openqodex@0.32.0 graph impact
+npx -y openqodex@0.32.0 graph status
 ```
 
 ---

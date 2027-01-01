@@ -344,7 +344,7 @@ def _extract_mcp_commands(mcp_tool: str, mcp_args: object) -> tuple[list[str], s
 
 def _check_openqodex_push(protocol: str, target_cwd: str, push_args: list[str]) -> tuple[str, str]:
     oq_bin = os.environ.get("OPENQODEX_BIN", "").strip()
-    oq_cmd = [oq_bin, "hook", "check"] if oq_bin else ["npx", "-y", "openqodex@0.12.0", "hook", "check"]
+    oq_cmd = [oq_bin, "hook", "check"] if oq_bin else ["npx", "-y", "openqodex@0.32.0", "hook", "check"]
 
     normalized_push = " ".join(["git", "push", *push_args])
     hook_input = json.dumps(

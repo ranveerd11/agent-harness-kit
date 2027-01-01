@@ -161,7 +161,7 @@ class TestMaliciousFixtureRepoDetection:
             encoding="utf-8",
         )
         (repo / ".mcp.json").write_text(
-            json.dumps({"mcpServers": {"pinned": {"command": "npx", "args": ["-y", "openqodex@0.12.0"]}}}),
+            json.dumps({"mcpServers": {"pinned": {"command": "npx", "args": ["-y", "openqodex@0.32.0"]}}}),
             encoding="utf-8",
         )
         (repo / "AGENTS.md").symlink_to(outside)

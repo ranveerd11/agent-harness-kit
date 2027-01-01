@@ -108,7 +108,7 @@ def resolve_openqodex_cmd() -> list[str]:
     custom = os.environ.get("OPENQODEX_BIN", "").strip()
     if custom:
         return [custom]
-    return ["npx", "-y", "openqodex@0.12.0"]
+    return ["npx", "-y", "openqodex@0.32.0"]
 
 
 def resolve_agy_bin() -> str:

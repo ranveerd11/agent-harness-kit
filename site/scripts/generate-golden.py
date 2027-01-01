@@ -319,9 +319,18 @@ def _run_scrubber(vec: dict) -> dict:
 
 
 def main() -> int:
-    with tempfile.TemporaryDirectory() as tmp_state:
+    with tempfile.TemporaryDirectory() as tmp_state, tempfile.TemporaryDirectory() as tmp_cfg:
+        # Disable dynamic random-nonce allow-once challenges for static golden vector parity.
+        cfg_dir = Path(tmp_cfg) / "agent-harness-kit"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        (cfg_dir / "policy.json").write_text(
+            json.dumps({"version": 1, "allow_once": {"enabled": False}}),
+            encoding="utf-8",
+        )
         prev_state = os.environ.get("XDG_STATE_HOME")
+        prev_cfg = os.environ.get("XDG_CONFIG_HOME")
         os.environ["XDG_STATE_HOME"] = tmp_state
+        os.environ["XDG_CONFIG_HOME"] = tmp_cfg
         try:
             golden = {
                 "guard": [_run_guard(v) for v in _build_guard_vectors()],
@@ -332,6 +341,10 @@ def main() -> int:
                 os.environ.pop("XDG_STATE_HOME", None)
             else:
                 os.environ["XDG_STATE_HOME"] = prev_state
+            if prev_cfg is None:
+                os.environ.pop("XDG_CONFIG_HOME", None)
+            else:
+                os.environ["XDG_CONFIG_HOME"] = prev_cfg
     serialized = json.dumps(golden, indent=2) + "\n"
     if "--check" in sys.argv:
         if not GOLDEN_PATH.is_file():

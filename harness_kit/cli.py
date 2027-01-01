@@ -126,6 +126,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sb = sub.add_parser("sandbox", help="Run commands, inspect profiles, or probe OS-level sandboxing.")
     p_sb.add_argument("sandbox_args", nargs=argparse.REMAINDER, help="Arguments forwarded to harness_sandbox.py.")
 
+    p_ao = sub.add_parser("allow-once", help="Mint a single-use time-boxed break-glass approval token (human TTY only).")
+    p_ao.add_argument("code", help="6-character challenge code from a blocked command.")
+    p_ao.add_argument("--ttl", default="60s", help="Approval token TTL (10s..300s, default: 60s).")
+
     return parser
 
 
@@ -201,6 +205,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if ns.subcommand == "sandbox":
         return _run_python_script(root / "core" / "scripts" / "harness_sandbox.py", list(ns.sandbox_args))
+
+    if ns.subcommand == "allow-once":
+        return _run_python_script(root / "core" / "scripts" / "harness_allow_once.py", [ns.code, "--ttl", ns.ttl])
 
     parser.print_help()
     return 2

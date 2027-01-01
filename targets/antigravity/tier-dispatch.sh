@@ -89,7 +89,7 @@ if [[ "$ROLE" == "validate-models" ]]; then
     fi
     for slug in "$BUILDER_MODEL_ID" "$SCOUT_MODEL_ID" "$REVIEW_MODEL_ID" "$ADVISOR_MODEL_ID" "$ADVISOR_DEEP_MODEL_ID"; do
         validate_model_slug "$slug"
-        if ! printf '%s\n' "$AVAILABLE" | awk '{print $1}' | grep -Fxq "$slug"; then
+        if ! awk -v target="$slug" '$1 == target {found=1} END {exit !found}' <<< "$AVAILABLE"; then
             echo "Error: Configured model slug '$slug' not found in '$AGY_BIN_CMD models'" >&2
             exit 1
         fi

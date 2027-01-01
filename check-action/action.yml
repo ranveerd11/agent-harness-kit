@@ -37,8 +37,9 @@ runs:
     - name: Verify AGENTS.md presence
       if: ${{ inputs.require-agents-md == 'true' }}
       shell: bash
+      env:
+        TARGET_DIR: ${{ inputs.path }}
       run: |
-        TARGET_DIR="${{ inputs.path }}"
         if [[ ! -f "$TARGET_DIR/AGENTS.md" ]]; then
           echo "::error::Missing required AGENTS.md at $TARGET_DIR/AGENTS.md. Run 'harness-kit init-repo' to bootstrap."
           exit 1
@@ -47,17 +48,24 @@ runs:
 
     - name: Run harness-kit scan (rogue hooks, shadow MCPs, prompt injection, install scripts)
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        TARGET_DIR: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        python3 "${{ github.action_path }}/../core/scripts/harness_scan.py" \
-          "${{ inputs.path }}" \
+        python3 "$ACTION_PATH/../core/scripts/harness_scan.py" \
+          "$TARGET_DIR" \
           --format text \
-          --fail-on "${{ inputs.fail-on }}"
+          --fail-on "$FAIL_ON"
 
     - name: Validate repo-local harness policies
       if: ${{ inputs.require-policy-valid == 'true' }}
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        TARGET_DIR: ${{ inputs.path }}
       run: |
-        python3 - "${{ github.action_path }}/../core/scripts/global-harness-guard.py" "${{ inputs.path }}" <<'PY'
+        python3 - "$ACTION_PATH/../core/scripts/global-harness-guard.py" "$TARGET_DIR" <<'PY'
         import importlib.util, sys
         from pathlib import Path
 
@@ -78,12 +86,15 @@ runs:
     - name: Check commit message attribution hygiene
       if: ${{ inputs.check-attribution == 'true' }}
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        TARGET_DIR: ${{ inputs.path }}
       run: |
-        if git -C "${{ inputs.path }}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        if git -C "$TARGET_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
           TMP_MSG="$(mktemp)"
           trap 'rm -f "$TMP_MSG"' EXIT
-          git -C "${{ inputs.path }}" log -1 --pretty=%B > "$TMP_MSG"
-          HFY_PATTERNS_FILE="${{ github.action_path }}/../core/harness/forbidden_attribution_patterns.txt" \
-            python3 "${{ github.action_path }}/../core/scripts/global-harness-guard.py" --commit-msg "$TMP_MSG"
+          git -C "$TARGET_DIR" log -1 --pretty=%B > "$TMP_MSG"
+          HFY_PATTERNS_FILE="$ACTION_PATH/../core/harness/forbidden_attribution_patterns.txt" \
+            python3 "$ACTION_PATH/../core/scripts/global-harness-guard.py" --commit-msg "$TMP_MSG"
           echo "Latest commit message passed attribution hygiene check."
         fi

@@ -1,133 +1,97 @@
-# Competitor Analysis, Market Demand & Product Strategy: `agent-harness-kit`
+# Competitor Analysis, Market Demand & Product Strategy
 
-> **Adopted Strategic Direction (Path C)**: **The Vendor-Neutral Outer Harness & Fail-Closed Security Control Plane**.
-> One fail-closed security core, one anti-context-rot 4-tier workflow, and one verifiable audit trail across every coding agent you use (Claude Code, Antigravity CLI, Grok Build, OpenAI Codex CLI, OpenCode, T3 Code, and GitHub Copilot).
+> **Adopted Strategic Direction (Path C)**: **The Vendor-Neutral Runtime Firewall, OS Sandbox & Tamper-Evident Audit Plane for Every AI Coding Agent**.
+> One fail-closed security core, one anti-context-rot 4-tier workflow, and one verifiable audit trail across every coding agent you use (Claude Code, Antigravity CLI, Grok Build, OpenAI Codex CLI, OpenCode, T3 Code, GitHub Copilot, and expanding to Windsurf, Cline/Roo Code, and Zed).
 >
-> *Scope note (verified Dec 28, 2026)*:
-> - **Grok Build (formerly Cursor)**: Following SpaceXSI's acquisition of Anysphere (Aug 2026) and official rebrand on **November 30, 2026**, Cursor is now **Grok Build** (shipping as the Grok Build Desktop App / rewritten Agents Window + Grok Build TUI). Both surfaces default to **fail-open** hooks unless `"failClosed": true` is explicitly configured (`~/.grok/hooks/*.json` for TUI `PreToolUse` and `~/.cursor/hooks.json` for Desktop App `beforeShellExecution`), making `agent-harness-kit`'s fail-closed adapter immediately high-value.
-> - **Gemini CLI**: Intentionally skipped as obsolete (Antigravity CLI is its successor and is already a first-class stable target).
-> - **Trendy Control Surfaces**: Prioritize graduating **T3 Code (`pingdotgg/t3code`)** from experimental to first-class stable alongside Grok Build and GitHub Copilot.
+> *Last updated: January 1, 2027 - reflects completion of Phases 0-2, live 2026-2027 market & M&A intelligence, the `ShearPin` (`shearpin`) rebrand decision, and the Phase 3-6 roadmap (including Option 2: single static Rust binary).*
 
 ---
 
 ## 1. Executive Summary
 
-The AI coding market has shifted from *Prompt Engineering* to **Harness Engineering** (`Agent = Model + Harness`). While mega-repos dominate workflow prompts (`everything-claude-code`, `superpowers`) and specialized tools dominate single niches (`destructive_command_guard`, `rulesync`, `provenrail`), **no single open-source project owns the intersection of fail-closed deterministic multi-harness security, anti-context-rot 4-tier orchestration, and team-ready outer-harness provisioning**.
+Phases 0, 1, and 2 shipped the complete local defense-in-depth foundation across 7 harnesses: a 3,417-LOC stateful POSIX fail-closed guard (`global-harness-guard.py`), 5 opt-in Domain Security Packs, SHA-256 hash-chained local audit receipts (`audit`), a 0-token runaway-loop circuit breaker, an offline untrusted-repo scanner (`scan`), OS sandboxing (`sandbox-exec` / `bwrap` / `srt`), nonce-HMAC interactive TTY `allow-once`, shadow-Git working-tree `undo`, pinned-SHA team policy `sync`, a reusable CI GitHub Action (`check-action`), a 50-case adversarial benchmark (`50/50`), and a React/Vite interactive playground (`site/`).
 
-Today, `agent-harness-kit` already possesses genuinely differentiated engineering strengths:
-- A **1,161-line, zero-dependency, fail-closed `PreToolUse` security gate** (`core/scripts/global-harness-guard.py`) backed by a stateful POSIX shell preprocessor and single-pass `shlex` parser (defeating multi-line smuggling, mid-word `#` comment tricks, and `sudo`/`env`/`bash -c` wrappers).
-- **Mechanical read-only subagent RBAC** (`HFY_TIER_DEPTH=1`, `HFY_TIER_ROLE=scout|advisor`) and **harness self-protection** across 5 harness roots.
-- An **Asymmetric 4-Tier Execution Model** (Tier 0 mechanical -> Tier 1A/1B scouts & fresh-context review -> Tier 2 single-writer TDD builder -> Tier 3 cross-vendor `--deep` advisor) that directly combats both **runaway token costs** and **context rot**.
-- A **manifest-tracked, atomic, zero-churn installer** (`install.sh`), automated machine verification (`verify-machine.sh`), and an **interactive web playground** (`site/`).
+Live competitive research as of January 2027 revealed **five strategic forces** that now shape Phases 3 through 6:
 
-Four gaps currently cap adoption and define our Phase 0-2 roadmap:
-1. **Missing key IDE/control-plane surfaces**: No native adapters yet for **Grok Build** (`~/.grok/hooks/*.json` TUI + `~/.cursor/hooks.json` Desktop App) or **GitHub Copilot** (`.github/hooks/*.json`), and **T3 Code** is still marked experimental.
-2. **Code-bound policy & limited domain coverage**: Competitors like `destructive_command_guard` (DCG) ship 50+ modular security packs (Kubernetes, Terraform, Docker, SQL, cloud CLIs) and short-code allow-once overrides, while `provenrail` offers working-tree undo (`pr undo`), offline repo threat scanning (`pr scan`), and hash-chained audit receipts.
-3. **Distribution & onboarding friction**: `git clone` + `./install.sh` loses to one-command package managers (`brew`, `uvx`, `pipx`) and `skills.sh` / AAIF skill registries.
-4. **Unfinished parity across harnesses**: The `PostToolUse` secret scrubber (`core/scripts/post-tool-secret-scrubber.py`) is currently Antigravity-only, and there is no Tier-0 runaway-loop / token-budget circuit breaker yet.
-
----
-
-## 2. Market Landscape, Demand & Macro Trends (2025-2026)
-
-### 2.1 The "Harness Engineering" Paradigm Shift
-In 2026, **Harness Engineering** became a defining discipline in AI-assisted software engineering (popularized by OpenAI's agent-first 1M+ LOC / ~1,500 PR Codex milestone, Anthropic's planner-generator-evaluator architectures, and Thoughtworks / Martin Fowler's framing of **inner harnesses** vs. **outer harnesses**).
-- **Inner harness**: Shipped natively by model/IDE vendors (Claude Code, Antigravity CLI, Codex CLI, Grok Build, OpenCode).
-- **Outer harness**: Custom guardrails, guides (`AGENTS.md`), deterministic sensors (linters, security gates, AST graphs), and verification loops layered *around* one or more inner harnesses by developers and engineering orgs.
-- **Core rule of the era**: When an agent repeats a mistake, teams no longer write a longer prompt - they **upgrade the harness** so the failure mode becomes structurally impossible.
-
-### 2.2 Open Standards Consolidation (Linux Foundation AAIF)
-Standards fragmentation is consolidating under the **Linux Foundation's Agentic AI Foundation (AAIF)**, which now governs:
-- **MCP (Model Context Protocol)** for tool/data connectivity.
-- **`AGENTS.md`** as the universal repository-level guide ("README for coding agents").
-- **Agent Skills (`SKILL.md` / `agentskills.io`)** as the portable unit of workflow expertise, distributed via registries like **`skills.sh`**.
-
-### 2.3 Five Acute Pain Points Driving Market Demand
-
-| Pain Point | Market Reality & Evidence (2026) | How `agent-harness-kit` Maps Today |
-|---|---|---|
-| **1. Runaway Tokenomics ("The Harness Tax")** | Iterative agent loops replay growing transcripts every turn. Benchmarks show the same model can cost **up to 5x more** depending on the harness. Individual dev bills frequently hit **$200-$2,000/month**, with stuck retry loops burning budgets silently. | **Partial**: Tier-0 (0-token) + Tier-1A (<45-line digests) + `context-mode` reduce burn, but there is no active loop/budget circuit breaker yet. |
-| **2. Context Rot** | Even with 1M-token windows, long sessions suffer attention dilution, ignored early constraints, and architectural drift. | **Strong**: Fresh-context Tier-1B reviewers and zero-transcript Tier-3 advisor checkpoints (`plan`, `rabbit-hole`, `diff`) directly solve this. |
-| **3. Multi-Harness Fragmentation** | Teams mix Grok Build (Desktop App + TUI), Claude Code / Antigravity / Codex / OpenCode (terminal), T3 Code (control surface), and Copilot (PR/CI). Configs, rules, MCPs, and safety hooks drift constantly. | **Strong foundation, incomplete coverage**: Covers 5 harnesses, but lacks Grok Build and Copilot, and T3 Code needs graduation from experimental. |
-| **4. Excessive Agency & Security Incidents** | Real-world incidents (wiped databases, secret exfiltration via indirect prompt injection in READMEs/issues, Shadow MCP servers, malicious repo hooks) have pushed CISOs to mandate deterministic DevSecOps controls. | **Very Strong**: Fail-closed `PreToolUse` + parser-evasion defense + secret-path blocking + harness self-protection + RBAC. |
-| **5. Team Sync & Enterprise Auditability** | "It worked on my agent" silos, PR reviewer fatigue, and SOC 2 compliance gaps (most orgs deploy agents without runtime audit logs or policy-as-code). | **Weak**: Built primarily as a solo/power-user machine kit; lacks centralized team policies and verifiable audit logs. |
+1. **Critical Distribution & Name Collision Blocker**: `agent-harness-kit` and `agent-harness-kit-cli` are already taken on PyPI, and `@cardor/agent-harness-kit` exists on npm. To remove install collisions and unlock viral one-command distribution (`uvx`, `pipx`, `brew`, `npx`, `cargo`, `/plugin install`), we are rebranding distribution and CLI to **`ShearPin` (`shearpin`)** - verified 100% uncontested across PyPI, npm, crates.io, Homebrew, and GitHub.
+2. **2026 Enterprise Validation (Major M&A & Mega-Rounds)**: The enterprise market decisively validated agent runtime security, MCP governance, and compliance evidence:
+   - **Palo Alto Networks acquired Koi Security** (Apr 2026; previously raised \$48M) for agentic endpoint & MCP supply-chain security.
+   - **Vanta acquired Pillar Security** (Nov 2026; ~\$150M) for AI agent guardrails + automated compliance evidence.
+   - **Mint Security / MintMCP** raised **\$35M** (Dec 2026; Accel, Dell) for enterprise MCP gateways (SSO, RBAC, audit).
+   - **GitGuardian** raised **\$50M Series C** (Feb 2026; \$106M total) pivoting into Non-Human Identity (NHI) & AI agent credential governance.
+   - **Daytona** raised **\$60M Series B at a \$1B valuation** (~25x revenue jump) for agent sandboxes.
+3. **Native Platform Encroachment vs. Cross-Vendor Reality**: Anthropic (Claude Code Managed Settings, 30+ hooks, Seatbelt/bwrap) and Microsoft (Agent 365, Entra Agent ID, Purview DLP) shipped strong native controls in 2026, but strictly inside single-vendor silos. Real engineering orgs run mixed agent stacks simultaneously - preserving a durable cross-vendor outer-harness wedge.
+4. **Latency & Daily Developer Value Matter as Much as Security**: Measured locally, our Python guard takes `46.1ms` median cold-start vs `<2ms` for Rust-based `dcg`. Meanwhile, `Dippy` proved that **safe read-only auto-approve** turns security hooks from friction into daily speed, and `rtk` / `context-mode` (43K-45K stars, 1.4M npm downloads) proved developers love visible ROI telemetry (`stats`/`gain`).
+5. **Composability Over Prompt Bloat**: `obra/superpowers` (~346K stars) and `affaan-m/everything-claude-code` (~316K-333K stars) dominate workflow prompt kits via native plugin marketplaces. We win by being **explicitly composable with them** and pruning unrelated persona skills from our default security core.
 
 ---
 
-## 3. Competitive Landscape Deep Dive
+## 2. Competitive Landscape Snapshot (Jan 2027)
 
-The market splits into **five distinct segments**:
+### Segment A: Viral Workflow & Meta-Harness Kits (Complementary Partners, Not Direct Rivals)
+- **`obra/superpowers`** (~346K+ stars): Viral via native `/plugin install superpowers@claude-plugins-official` and zero-config `SessionStart` TDD/planning discipline. Zero deterministic runtime security boundary.
+- **`affaan-m/everything-claude-code` (ECC)** (~316K-333K+ stars): Massive skills/hooks/instincts catalog + companion `AgentShield` Rust scanner.
+- **`deepseek-ai/deepseek-harness`** (~304K stars), **`NousResearch/hermes-agent`** (~279K stars), **`anomalyco/opencode`** (~208K stars), **`pingdotgg/t3code`** (~115K-120K stars), **`ruvnet/claude-flow` (Ruflo)** (~75K-84K stars), **`code-yeongyu/oh-my-opencode`** (~37K stars), **`open-gsd/gsd-core`** (~13K stars).
 
-### Segment A: Mega-Scale Workflow & Harness Kits (Attention Leaders)
-- **`affaan-m/everything-claude-code` (ECC)** (~285k-316k+ stars): Massive catalog of skills, hooks, commands, and MCPs across Claude Code, Cursor, Codex, and OpenCode; includes token-budget settings (`MAX_THINKING_TOKENS`, auto-compaction). Bloated and not fail-closed security-first.
-- **`obra/superpowers`** (~150k-235k+ stars): Opinionated engineering workflow (Brainstorm -> Plan -> Git Worktree -> Strict TDD -> Two-Stage Subagent Review) across 6+ agents. Prompt/methodology layer only; no deterministic `PreToolUse` enforcement, secret scrubbing, or subagent RBAC.
-- **`opensoft/oh-my-opencode` (OMO) / `oh-my-openagent`** (~37k+ stars): Multi-agent orchestration (Sisyphus) and multi-model routing tailored primarily to OpenCode.
-- **`trailofbits/claude-code-config`** (~2.1k+ stars): Security-firm baseline with interactive `/trailofbits:config`, focused mainly on Claude Code.
-- **GitHub Spec Kit & BMAD Method**: Spec-driven templates and virtual Agile personas; zero runtime security boundary.
+### Segment B: Deterministic Command Guards & Permission Firewalls (Direct Tier-0 Rivals)
+- **`Dicklesworthstone/destructive_command_guard` (`dcg`)** (~6.5K stars): Single static Rust binary, `<10us` SIMD quick-reject, **50+ modular security packs**, heredoc/AST scanning. **Fail-open** by design; lacks OS sandbox, audit hash-chain, repo scanner, undo, and subagent RBAC.
+- **`ldayton/Dippy`**: AST-based permission firewall solving **permission fatigue** by auto-approving proven-safe read-only bash commands.
+- **`vaporif/parry-guard`**: Local Rust/ONNX prompt-injection scanner inspecting tool outputs and MCP metadata.
+- **`pofky/provenrail`** (early): Working-tree `undo`, offline `scan`, hash-chained receipts.
 
-### Segment B: Deterministic Security Hooks & Runtime Supervisors (Direct Tier-0 Competitors)
-- **`Dicklesworthstone/destructive_command_guard` (DCG)**: Rust CLI with sub-millisecond SIMD quick-rejects, **50+ modular security packs** (K8s, Docker, Terraform, SQL, cloud CLIs), heredoc/inline-script scanning, and **short-code allow-once** bypasses. Engineered as **fail-open** on timeout/error (a critical security contrast with `agent-harness-kit`'s strict fail-closed posture).
-- **`provenrail` (`pr`)**: Working-tree checkpoints & `pr undo` (including untracked files), cross-agent adapters, remote mobile approvals, offline static repo audit (`pr scan`), and **hash-chained verifiable audit receipts**.
-- **`dwarvesf/claude-guardrails`, `atompilot/claude-code-security-hooks`, `slavaspitsyn/claude-code-security-hooks`, `roboticforce/agent-guardrails`, `UmutBecan/agent-policy`**: Single-harness kits introducing useful patterns like `curl | bash` blocking, prompt-injection detection, canary files, and declarative `allow/ask/deny` policy tiers.
+### Segment C: Local OS & MicroVM Agent Sandboxes
+- **`nolabs-ai/nono`** (~3.1K+ stars, Luke Hinds / Sigstore co-founder): Rust kernel-enforced sandbox (**Linux Landlock** + macOS Seatbelt) + **"Credential Amnesia"** (ephemeral SPIFFE/JWT phantom credentials) + `nono cloud` commercial control plane.
+- **`eugene1g/agent-safehouse`** (~2.15K+ stars): Minimal macOS `sandbox-exec` wrapper restricting agents to the active Git repo.
+- **`strongdm/leash`**: Container/syscall/MCP interception with **Amazon Cedar** policies and a live local **Control UI (`--open`)**.
+- **Docker Sandboxes** (local microVM isolation), **E2B** (Apache-2.0 Firecracker + Cloud/BYOC), **Daytona** (\$1B valuation, closed-source production).
 
-### Segment C: Native OS Sandboxes & Platform Hooks
-- **Anthropic `@anthropic-ai/sandbox-runtime` (`srt`)**: OS-level sandboxing (`sandbox-exec` / `bubblewrap`) + proxy network filtering without heavy containers.
-- **Native IDE/CLI Hooks**: Grok Build (`~/.grok/hooks/*.json` TUI `PreToolUse` and `~/.cursor/hooks.json` Desktop App `beforeShellExecution`, both fail-open by default unless `"failClosed": true`), GitHub Copilot (`.github/hooks/*.json`), OpenAI Codex (`sandbox_mode`), OpenCode plugins, Antigravity hooks.
-- **Insight**: OS sandboxes and deterministic intent hooks are complementary. An OS sandbox still permits `git push --force`, `git reset --hard`, `terraform destroy`, or committing secrets inside the workspace.
+### Segment D: Agent Supply-Chain & MCP Security Scanners
+- **`cisco-ai-defense/skill-scanner`** (~3K stars): Audits `SKILL.md` bundles via YAML + YARA-X + AST dataflow.
+- **`cisco-ai-defense/mcp-scanner`** (~1.1K stars) & **Snyk Agent Scan (ex-Invariant Labs)**: Detects MCP tool poisoning, rug pulls, and prompt injection.
 
-### Segment D: Cross-Agent Config & Rule Sync Utilities
-- **`dyoshikawa/rulesync`** (npm / Homebrew) and **`intellectronica/ruler`** (TOML): Single source of truth for syncing rules, MCPs, and skills across tools, with `import` of existing setups and `.gitignore` management.
+### Segment E: Token/Context Optimizers & Config Sync
+- **`mksglu/context-mode`** (~43K-45K stars, 1.4M npm downloads): 98-99% context reduction via sandboxed execution + SQLite FTS5 across 11+ platforms.
+- **`rtk-ai/rtk` (Rust Token Killer)** (tens of thousands of stars): Single Rust CLI proxy compressing shell output 60-90% with `rtk gain` savings telemetry.
+- **`dyoshikawa/rulesync`** (~1K+ stars): Single-source rule/skill/MCP sync across 27+ assistants.
 
-### Segment E: Commercial & Enterprise Agent Security / MCP Gateways
-- **Snyk (acquired Invariant Labs -> Snyk Agent Scan)**: Scanning MCP servers, skills, and tool descriptions for tool poisoning / rug pulls, plus runtime trajectory tracing.
-- **GitGuardian (`ggshield` AI hooks + MCP server)**: Enterprise secret detection wired into agent loops.
-- **Lasso Security (OSS MCP Gateway) & Mintive (MintMCP)**: Centralized enterprise MCP registries, per-tool RBAC, schema pinning, and SOC 2 audit trails.
+### Segment F: Commercial Enterprise Platforms & Native Governance
+- **Koi Security -> Palo Alto Networks**, **Pillar Security -> Vanta**, **MintMCP (\$35M)**, **GitGuardian (\$50M Series C)**, plus single-vendor native enterprise controls from **Anthropic (Claude Code Managed Settings)** and **Microsoft (Agent 365 / Entra Agent ID / Purview)**.
 
 ---
 
-## 4. Head-to-Head Capability Comparison Matrix
+## 3. Head-to-Head Capability Matrix (Shipped vs. Planned)
 
-| Capability | `agent-harness-kit` | `everything-claude-code` | `superpowers` | `dcg` (Rust) | `provenrail` | `rulesync` / `ruler` | `trailofbits` |
+| Capability | `ShearPin` / `agent-harness-kit` | `dcg` (Rust) | `nono` (Rust) | `strongdm/leash` | `Dippy` | `cisco skill/mcp-scan` | `superpowers` |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Fail-Closed `PreToolUse` Gate** | **Yes (Core)** | Partial | No | No (Fail-Open) | Yes | No | Partial |
-| **POSIX Shell Evasion Parser** | **Yes (Stateful)** | Basic | No | Yes (SIMD/AST) | Partial | No | Basic |
-| **Domain Infra Packs (K8s/TF/DB)** | Planned (P1) | Partial | No | **50+ Packs** | Partial | No | Partial |
-| **Secret-Path + Output Scrubber** | **Yes** *(expanding P0)* | Partial | No | No | Partial | No | Yes |
-| **Subagent Read-Only RBAC** | **Yes (Mechanical)** | No | No | No | No | No | No |
-| **Harness Self-Protection** | **Yes (5+ Roots)** | No | No | No | Partial | No | Partial |
-| **Working-Tree Undo / Snapshots** | Planned (P2) | No | Worktrees | No | **Yes (`pr undo`)** | No | No |
-| **Verifiable Audit Receipts / Logs** | Planned (P1) | No | No | No | **Yes (Hash-chain)** | No | No |
-| **Untrusted Repo / Injection Scan** | Planned (P1) | Partial | No | No | **Yes (`pr scan`)** | No | Partial |
-| **4-Tier Model / Cross-Vendor Dispatch** | **Yes** | Partial | Single-vendor | No | No | No | No |
-| **Declarative User Policy (`YAML`)** | Planned (P0) | JSON | Markdown | TOML/Packs | YAML | TOML/JSON | JSON |
-| **Grok Build / Copilot / T3 Code Support** | **Expanding (P0)** | Grok Build/Codex/OC | Multi | Multi | Multi | All 10+ | Claude only |
-| **Zero-Dependency Local Runtime** | **Yes (Py3.9+/Bash)** | Node/Mixed | Skills | Binary (Rust) | Python | Node/TS | Mixed |
-| **One-Command Pkg Mgr (`brew`/`uvx`)** | Planned (P0) | Yes | Plugin | **Yes** | **Yes** | **Yes** | Plugin |
-| **Interactive Web Playground / Lab** | **Yes (`site/`)** | No | No | No | No | No | No |
+| **Fail-Closed `PreToolUse` Gate** | **Shipped (P0)** | Fail-Open | Kernel-only | Cedar | Yes | No | No |
+| **Sub-2ms Static Rust Binary** | **Phase 4 (Opt 2)** | **Yes** | **Yes** | Proxy | Fast | Offline | N/A |
+| **Domain Security Packs** | **5 Shipped -> 25+ (P4)** | **50+ Packs** | N/A | Cedar | Read-only | YARA | No |
+| **Safe Read-Only Auto-Approve** | **Phase 4** | No | No | Policy | **Yes** | No | No |
+| **OS Sandbox (`Seatbelt`/`bwrap`/`Landlock`)** | **Shipped (P2) + Landlock (P5)** | No | **Yes** | Container | No | No | No |
+| **Credential Amnesia Egress Proxy** | **Phase 5** | No | **Yes** | **Yes** | No | No | No |
+| **Runtime MCP Schema Pinning & RBAC** | **Phase 5** | No | No | **Yes** | No | **Yes** | No |
+| **Working-Tree `undo` & `allow-once`** | **Shipped (P2)** | `allow-once` | No | UI | No | No | Worktrees |
+| **Hash-Chained Audit + Loop Breaker** | **Shipped (P1)** | No | Cloud | **Yes** | No | No | No |
+| **Subagent RBAC + Self-Protection** | **Shipped (P0-P1)** | No | Process | No | No | No | No |
+| **Local UI & ROI `stats` Dashboard** | **Phase 5** | No | Cloud UI | **Yes** | No | No | No |
+| **Native Windows / PowerShell** | **Phase 5** | **Yes** | POSIX | Docker | POSIX | **Yes** | **Yes** |
+| **SOC 2 / Vanta / Drata Evidence Packs** | **Phase 6** | No | Cloud | Enterprise | No | No | No |
 
 ---
 
-## 5. Adopted Strategic Direction & Roadmap Phases
+## 4. Adopted Roadmap (Completed & Upcoming Sprints)
 
-We are executing **Path C: The Vendor-Neutral Outer Harness & Fail-Closed Security Control Plane**.
-- Composable with workflow kits like `superpowers` or `Spec Kit` rather than competing on raw prompt volume.
-- Strictly **fail-closed**, **zero-runtime-dependency** at the core, and **vendor-neutral** across both terminal harnesses and modern IDE/control-plane surfaces.
+### Completed Foundation (Phases 0-2)
+- **Phase 0 (Completed)**: [Phase 0 Sprint - Reach, Parity & Policy Foundation](sprints/phase-0-reach-and-foundation.md)
+- **Phase 1 (Completed)**: [Phase 1 Sprint - Security Moat, Auditability & Cost Control](sprints/phase-1-security-moat-and-observability.md)
+- **Phase 2 (Completed)**: [Phase 2 Sprint - Category Leadership, Sandboxing & Team Scale](sprints/phase-2-category-leadership-and-team-scale.md)
 
-### Execution Sprints (Detailed Sources of Truth)
-- **Phase 0 (Weeks 1-4)**: [Phase 0 Sprint - Reach, Parity & Policy Foundation](sprints/phase-0-reach-and-foundation.md)
-  - Grok Build (TUI + Desktop App) & GitHub Copilot adapters + T3 Code graduation from experimental to stable (skipping obsolete Gemini CLI).
-  - Cross-harness `PostToolUse` secret scrubber parity.
-  - `uvx`/`pipx`/`brew` CLI distribution + AAIF `skills.sh` publishing.
-  - Declarative `policy.yaml` (strictly monotonic repo overrides) + `curl | sh` blocking.
-- **Phase 1 (Months 1-3)**: [Phase 1 Sprint - Security Moat, Auditability & Cost Control](sprints/phase-1-security-moat-and-observability.md)
-  - Opt-in fail-closed Domain Security Packs (Infra, DB, Cloud, Containers, Package Publish).
-  - Verifiable local hash-chained audit log & `harness-kit audit` CLI.
-  - Tier-0 runaway-loop & token-burn circuit breaker.
-  - Pre-session untrusted repo & indirect prompt-injection scanner (`harness-kit scan`).
-- **Phase 2 (Months 3-6)**: [Phase 2 Sprint - Category Leadership, Sandboxing & Team Scale](sprints/phase-2-category-leadership-and-team-scale.md)
-  - First-class OS sandbox integration (`--with-sandbox` via `sandbox-runtime` / `sandbox-exec` / `bubblewrap`).
-  - Time-boxed short-code `allow-once` break-glass UX.
-  - Lightweight working-tree checkpoints & `harness-kit undo`.
-  - Team policy bundles (`harness-kit sync`) & CI drift GitHub Action.
-  - Public launch of `site/` ("Try to Break Our Guard") + reproducible 50-case adversarial benchmark.
-- **Phase 3 (Months 6+, Optional Open-Core)**: Enterprise control plane (fleet posture dashboard, signed MDM/GitOps policy push, SIEM export, token telemetry, SOC 2 evidence packs) while keeping the core kit Apache-2.0 open-source forever.
+### Active Growth & Category-Ownership Roadmap (Phases 3-6)
+- **Phase 3 (Weeks 1-2 - P0 Launch Unblock)**: [Phase 3 Sprint - Rebrand, Distribution Unblock & Surface Alignment](sprints/phase-3-rebrand-distribution-and-surface-alignment.md)
+  - Rebrand to `ShearPin` (`shearpin`), publish `v0.3.0` to PyPI/GitHub/Homebrew, ship `.claude-plugin/plugin.json` + `npx`, tighten core skills, and bring `site/` to full Sprint 1-2 parity.
+- **Phase 4 (Weeks 3-6 - Option 2 Rust Core & UX Unlock)**: [Phase 4 Sprint - Rust Sub-2ms Core, Safe Auto-Approve & 25+ Declarative Packs](sprints/phase-4-rust-engine-auto-approve-and-packs.md)
+  - Single static Rust binary (`<2ms` p95 via `cargo-dist`/`maturin`), opt-in AST-verified safe read-only auto-approve, 25+ declarative Domain Security Packs, and single-source-of-truth build deduplication.
+- **Phase 5 (Weeks 7-12 - Enterprise MCP Wedge, UI & Cross-Platform)**: [Phase 5 Sprint - Runtime MCP Firewall, Local UI/Stats, Landlock & Windows Native](sprints/phase-5-mcp-firewall-visibility-and-cross-platform.md)
+  - Runtime MCP schema pinning (rug-pull detection) + tool RBAC + skill scanner, `shearpin stats` & localhost `shearpin ui`, Linux Landlock + credential-amnesia proxy, and native Windows/PowerShell + Windsurf/Cline/Zed adapters.
+- **Phase 6 (Months 4-6 - Launch, Compliance & Open-Core Scale)**: [Phase 6 Sprint - Public Launch, Compliance Evidence & Open-Core Control Plane](sprints/phase-6-launch-compliance-and-enterprise-control-plane.md)
+  - SOC 2 / ISO 27001 / Vanta / Drata compliance evidence exports, Show HN + adversarial benchmark + red-team launch, and open-core Fleet Posture Control Plane (MDM signed policy push, remote Slack/mobile approvals, SIEM streaming) while keeping the local CLI Apache-2.0 forever.

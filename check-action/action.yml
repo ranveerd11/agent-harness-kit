@@ -1,0 +1,89 @@
+name: "Agent Harness Kit Compliance Check"
+description: "Verify AGENTS.md baseline, repo-local harness policy validity, commit attribution hygiene, and untrusted-repo security scan in CI."
+inputs:
+  path:
+    description: "Repository path to check"
+    required: false
+    default: "."
+  fail-on:
+    description: "Minimum severity for harness-kit scan failure (critical, high, medium)"
+    required: false
+    default: "high"
+  require-agents-md:
+    description: "Fail if AGENTS.md is missing at the repository root"
+    required: false
+    default: "true"
+  require-policy-valid:
+    description: "Validate any repo-local .harness-policy.* files with global-harness-guard.py"
+    required: false
+    default: "true"
+  check-attribution:
+    description: "Scan the latest commit message against forbidden_attribution_patterns.txt"
+    required: false
+    default: "true"
+  python-version:
+    description: "Python version for running zero-dependency harness scripts"
+    required: false
+    default: "3.12"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Verify AGENTS.md presence
+      if: ${{ inputs.require-agents-md == 'true' }}
+      shell: bash
+      run: |
+        TARGET_DIR="${{ inputs.path }}"
+        if [[ ! -f "$TARGET_DIR/AGENTS.md" ]]; then
+          echo "::error::Missing required AGENTS.md at $TARGET_DIR/AGENTS.md. Run 'harness-kit init-repo' to bootstrap."
+          exit 1
+        fi
+        echo "AGENTS.md present at $TARGET_DIR/AGENTS.md"
+
+    - name: Run harness-kit scan (rogue hooks, shadow MCPs, prompt injection, install scripts)
+      shell: bash
+      run: |
+        python3 "${{ github.action_path }}/../core/scripts/harness_scan.py" \
+          "${{ inputs.path }}" \
+          --format text \
+          --fail-on "${{ inputs.fail-on }}"
+
+    - name: Validate repo-local harness policies
+      if: ${{ inputs.require-policy-valid == 'true' }}
+      shell: bash
+      run: |
+        python3 - "${{ github.action_path }}/../core/scripts/global-harness-guard.py" "${{ inputs.path }}" <<'PY'
+        import importlib.util, sys
+        from pathlib import Path
+
+        guard_path = Path(sys.argv[1]).resolve()
+        target_dir = Path(sys.argv[2]).resolve()
+        spec = importlib.util.spec_from_file_location("guard_ci_check", guard_path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+
+        pol, err = mod.load_effective_policy(default_cwd=str(target_dir))
+        if err or pol is None:
+            sys.stderr.write(f"::error::Policy validation failed: {err}\n")
+            raise SystemExit(1)
+        print(f"Policy validation passed (effective packs: {sorted(pol.effective_packs)}).")
+        PY
+
+    - name: Check commit message attribution hygiene
+      if: ${{ inputs.check-attribution == 'true' }}
+      shell: bash
+      run: |
+        if git -C "${{ inputs.path }}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+          TMP_MSG="$(mktemp)"
+          trap 'rm -f "$TMP_MSG"' EXIT
+          git -C "${{ inputs.path }}" log -1 --pretty=%B > "$TMP_MSG"
+          HFY_PATTERNS_FILE="${{ github.action_path }}/../core/harness/forbidden_attribution_patterns.txt" \
+            python3 "${{ github.action_path }}/../core/scripts/global-harness-guard.py" --commit-msg "$TMP_MSG"
+          echo "Latest commit message passed attribution hygiene check."
+        fi

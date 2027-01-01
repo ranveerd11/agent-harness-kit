@@ -146,6 +146,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_snaps.add_argument("--max-age-days", type=int, default=7)
     p_snaps.add_argument("--format", choices=("table", "json"), default="table")
 
+    p_sync = sub.add_parser("sync", help="Pull and monotonically merge a pinned team policy bundle.")
+    p_sync.add_argument("--from", dest="from_url", required=True, help="Git repository URL (https:// or ssh://).")
+    p_sync.add_argument("--ref", required=True, help="Pinned 40-char commit SHA (or tag with --allow-tag).")
+    p_sync.add_argument("--allow-tag", action="store_true", help="Resolve a Git tag to its commit SHA.")
+    p_sync.add_argument("--dry-run", action="store_true", help="Validate and preview merge without writing files.")
+
     return parser
 
 
@@ -250,6 +256,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                 ns.format,
             ],
         )
+
+    if ns.subcommand == "sync":
+        args = ["--from", ns.from_url, "--ref", ns.ref]
+        if ns.allow_tag:
+            args.append("--allow-tag")
+        if ns.dry_run:
+            args.append("--dry-run")
+        return _run_python_script(root / "core" / "scripts" / "harness_sync.py", args)
 
     parser.print_help()
     return 2

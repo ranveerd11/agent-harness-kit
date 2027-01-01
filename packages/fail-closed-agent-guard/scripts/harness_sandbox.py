@@ -383,21 +383,36 @@ def build_bwrap_argv(
     # Ephemeral tmpfs over HOME hides ~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, and harness state/config by default.
     argv.extend(["--tmpfs", home_str])
 
-    # If the Python interpreter lives inside HOME (e.g., uv-managed python), expose only its read-only prefix.
-    py_prefix = str(Path(sys.base_prefix).resolve(strict=False))
-    if py_prefix.startswith(home_str + "/"):
-        argv.extend(["--ro-bind-try", py_prefix, py_prefix])
+    # Expose read-only runtime prefixes for non-system Python installs (e.g. /opt/hostedtoolcache, uv, pyenv, venvs).
+    std_ro = ("/usr", "/bin", "/lib", "/lib64", "/sbin", "/etc")
+    runtime_prefixes: list[str] = []
+    for raw_pref in (
+        sys.base_prefix,
+        sys.prefix,
+        str(Path(sys.executable).resolve(strict=False).parent.parent),
+    ):
+        if not raw_pref:
+            continue
+        pref = str(Path(raw_pref).resolve(strict=False))
+        if pref == "/" or any(pref == s or pref.startswith(s + "/") for s in std_ro):
+            continue
+        if pref not in runtime_prefixes:
+            runtime_prefixes.append(pref)
+    for pref in runtime_prefixes:
+        argv.extend(["--ro-bind-try", pref, pref])
 
     argv.extend(["--bind", profile.workspace_root, profile.workspace_root])
     if profile.tmpdir and profile.tmpdir != "/tmp":
         argv.extend(["--bind", profile.tmpdir, profile.tmpdir])
 
-    # Re-mask any denied_paths or blocked_sockets that fall inside workspace_root
+    # Re-mask any existing denied_paths or blocked_sockets that fall inside workspace_root
     # (for example if workspace_root is HOME or a parent directory of ~/.ssh or XDG_STATE_HOME).
     ws_prefix = profile.workspace_root.rstrip("/") + "/"
     for masked in dict.fromkeys([*profile.denied_paths, *profile.blocked_sockets]):
         if masked == profile.workspace_root or masked.startswith(ws_prefix):
             mp = Path(masked)
+            if not mp.exists() and not mp.is_symlink():
+                continue
             if mp.is_file() or mp.is_socket():
                 argv.extend(["--ro-bind", "/dev/null", masked])
             else:

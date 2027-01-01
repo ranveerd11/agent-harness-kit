@@ -165,6 +165,9 @@ class TestMultiProtocolHarnessGuard:
         monkeypatch.setenv("HFY_PATTERNS_FILE", str(pfile))
         monkeypatch.delenv("HFY_TIER_ROLE", raising=False)
         monkeypatch.delenv("HFY_ALLOW_HARNESS_EDIT", raising=False)
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+        monkeypatch.delenv("CODEX_HOME", raising=False)
+        monkeypatch.delenv("T3CODE_HOME", raising=False)
 
         home = Path.home()
         protected_targets = [
@@ -420,6 +423,9 @@ class TestMultiProtocolHarnessGuard:
         monkeypatch.setenv("HFY_PATTERNS_FILE", str(pfile))
         monkeypatch.delenv("HFY_TIER_ROLE", raising=False)
         monkeypatch.delenv("HFY_ALLOW_HARNESS_EDIT", raising=False)
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+        monkeypatch.delenv("CODEX_HOME", raising=False)
+        monkeypatch.delenv("T3CODE_HOME", raising=False)
 
         claude_blocked = [
             ("mcp__context-mode__ctx_execute", {"language": "shell", "code": "git commit --no-verify -m x"}),

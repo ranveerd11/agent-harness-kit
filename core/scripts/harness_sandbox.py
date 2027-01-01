@@ -383,8 +383,11 @@ def build_bwrap_argv(
     # Ephemeral tmpfs over HOME hides ~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, and harness state/config by default.
     argv.extend(["--tmpfs", home_str])
 
-    # Expose read-only runtime prefixes for non-system Python installs (e.g. /opt/hostedtoolcache, uv, pyenv, venvs).
+    # Expose read-only runtime prefixes for non-system Python installs (e.g. /opt/hostedtoolcache, uv, pyenv, venvs),
+    # strictly excluding HOME, ancestors of HOME, shared temp/var roots, and any prefix containing a denied path.
     std_ro = ("/usr", "/bin", "/lib", "/lib64", "/sbin", "/etc")
+    forbidden_ro_roots = {"/", "/tmp", "/var", "/home", "/Users", home_str}
+    denied_all = list(dict.fromkeys([*profile.denied_paths, *profile.blocked_sockets]))
     runtime_prefixes: list[str] = []
     for raw_pref in (
         sys.base_prefix,
@@ -394,7 +397,11 @@ def build_bwrap_argv(
         if not raw_pref:
             continue
         pref = str(Path(raw_pref).resolve(strict=False))
-        if pref == "/" or any(pref == s or pref.startswith(s + "/") for s in std_ro):
+        if pref in forbidden_ro_roots or any(pref == s or pref.startswith(s + "/") for s in std_ro):
+            continue
+        if home_str.startswith(pref + "/"):
+            continue
+        if any(dp == pref or dp.startswith(pref + "/") for dp in denied_all):
             continue
         if pref not in runtime_prefixes:
             runtime_prefixes.append(pref)
@@ -405,14 +412,18 @@ def build_bwrap_argv(
     if profile.tmpdir and profile.tmpdir != "/tmp":
         argv.extend(["--bind", profile.tmpdir, profile.tmpdir])
 
-    # Re-mask any existing denied_paths or blocked_sockets that fall inside workspace_root
-    # (for example if workspace_root is HOME or a parent directory of ~/.ssh or XDG_STATE_HOME).
+    # Re-mask any denied_paths or blocked_sockets that fall inside workspace_root.
+    # If a denied path inside a writable workspace does not exist yet (so bwrap cannot
+    # mount a mask over it without leaving it creatable), fail closed.
     ws_prefix = profile.workspace_root.rstrip("/") + "/"
-    for masked in dict.fromkeys([*profile.denied_paths, *profile.blocked_sockets]):
+    for masked in denied_all:
         if masked == profile.workspace_root or masked.startswith(ws_prefix):
             mp = Path(masked)
             if not mp.exists() and not mp.is_symlink():
-                continue
+                raise SandboxError(
+                    f"Refusing bwrap workspace '{profile.workspace_root}' containing unmasked "
+                    f"nonexistent denied path '{masked}'; use a narrower workspace directory."
+                )
             if mp.is_file() or mp.is_socket():
                 argv.extend(["--ro-bind", "/dev/null", masked])
             else:

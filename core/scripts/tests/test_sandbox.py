@@ -91,16 +91,15 @@ class TestSandboxProfilesAndEnvScrubbing:
         assert ws_str in argv
         assert argv[-2:] == ["echo", "hello"]
 
-        # When workspace_root is HOME, existing denied paths inside HOME are re-masked AFTER --bind HOME
-        (sb_env["home"] / ".ssh").mkdir(parents=True, exist_ok=True)
+        # When workspace_root is HOME with nonexistent denied paths, bwrap fails closed
         prof_home = sb.build_profile(workspace=sb_env["home"], network="off", tmpdir=sb_env["work"])
-        argv_home = sb.build_bwrap_argv(prof_home, ["echo", "hi"], bwrap_bin="/usr/bin/bwrap")
-        bind_idx = argv_home.index("--bind")
-        ssh_str = str((sb_env["home"] / ".ssh").resolve())
-        assert ssh_str in argv_home[bind_idx + 3 :], "Denied path inside HOME workspace must be re-masked after --bind"
-        assert str(sb_env["work"].resolve()) in argv_home
-        # Non-system Python prefix (e.g. /opt/hostedtoolcache or uv) is exposed read-only
-        assert str(Path(sys.base_prefix).resolve(strict=False)) in argv_home or str(Path(sys.base_prefix).resolve(strict=False)).startswith(("/usr", "/bin", "/lib"))
+        with pytest.raises(sb.SandboxError, match="unmasked nonexistent denied path"):
+            sb.build_bwrap_argv(prof_home, ["echo", "hi"], bwrap_bin="/usr/bin/bwrap")
+        # Non-system Python prefix (e.g. /opt/hostedtoolcache or uv) is exposed read-only for normal workspace
+        prof_ws = sb.build_profile(workspace=sb_env["work"], network="off", tmpdir=sb_env["work"])
+        argv_ws = sb.build_bwrap_argv(prof_ws, ["echo", "hi"], bwrap_bin="/usr/bin/bwrap")
+        assert str(sb_env["work"].resolve()) in argv_ws
+        assert str(Path(sys.base_prefix).resolve(strict=False)) in argv_ws or str(Path(sys.base_prefix).resolve(strict=False)).startswith(("/usr", "/bin", "/lib"))
 
     def test_srt_json_profile_includes_domain_allowlist_and_deny_read(self, sb_env):
         sb = load_sandbox()

@@ -59,7 +59,10 @@ jobs:
         run: |
           TMP_HOME="$(mktemp -d)"
           trap 'rm -rf "$TMP_HOME"' EXIT
-          HOME="$TMP_HOME" ./install.sh --target all --dry-run
-          HOME="$TMP_HOME" ./install.sh --target all
-          HOME="$TMP_HOME" ./verify-machine.sh --target all --skip-live
-          HOME="$TMP_HOME" ./install.sh --target all --uninstall
+          export HOME="$TMP_HOME"
+          export XDG_CONFIG_HOME="$TMP_HOME/.config"
+          export XDG_STATE_HOME="$TMP_HOME/.local/state"
+          ./install.sh --target all --dry-run
+          ./install.sh --target all
+          ./verify-machine.sh --target all --skip-live
+          ./install.sh --target all --uninstall

@@ -130,6 +130,22 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ao.add_argument("code", help="6-character challenge code from a blocked command.")
     p_ao.add_argument("--ttl", default="60s", help="Approval token TTL (10s..300s, default: 60s).")
 
+    p_snap = sub.add_parser("snapshot", help="Capture a lightweight working-tree checkpoint.")
+    p_snap.add_argument("--label", default="manual", help="Optional snapshot label.")
+    p_snap.add_argument("--repo", default=".", help="Repository path (default: '.').")
+
+    p_undo = sub.add_parser("undo", help="Restore workspace to a prior snapshot (human TTY only).")
+    p_undo.add_argument("snapshot_id", nargs="?", default="last", help="Snapshot ID or 'last'.")
+    p_undo.add_argument("--dry-run", action="store_true", help="Preview restore without modifying files.")
+    p_undo.add_argument("--repo", default=".", help="Repository path (default: '.').")
+
+    p_snaps = sub.add_parser("snapshots", help="List or prune working-tree snapshots.")
+    p_snaps.add_argument("subaction", choices=("list", "prune"), help="Action: list or prune.")
+    p_snaps.add_argument("--repo", default=".", help="Repository path (default: '.').")
+    p_snaps.add_argument("--max-count", type=int, default=20)
+    p_snaps.add_argument("--max-age-days", type=int, default=7)
+    p_snaps.add_argument("--format", choices=("table", "json"), default="table")
+
     return parser
 
 
@@ -208,6 +224,32 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if ns.subcommand == "allow-once":
         return _run_python_script(root / "core" / "scripts" / "harness_allow_once.py", [ns.code, "--ttl", ns.ttl])
+
+    if ns.subcommand == "snapshot":
+        return _run_python_script(root / "core" / "scripts" / "harness_undo.py", ["snapshot", "--label", ns.label, "--repo", ns.repo])
+
+    if ns.subcommand == "undo":
+        args = ["undo", ns.snapshot_id, "--repo", ns.repo]
+        if ns.dry_run:
+            args.append("--dry-run")
+        return _run_python_script(root / "core" / "scripts" / "harness_undo.py", args)
+
+    if ns.subcommand == "snapshots":
+        return _run_python_script(
+            root / "core" / "scripts" / "harness_undo.py",
+            [
+                "snapshots",
+                ns.subaction,
+                "--repo",
+                ns.repo,
+                "--max-count",
+                str(ns.max_count),
+                "--max-age-days",
+                str(ns.max_age_days),
+                "--format",
+                ns.format,
+            ],
+        )
 
     parser.print_help()
     return 2

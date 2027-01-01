@@ -455,6 +455,24 @@ def approve_challenge(
         _check_and_bump_rate_limit(chal_dir, now_ts, record_failure=True)
         raise AllowOnceError("Challenge integrity check failed; refusing approval.")
 
+    # Enforce effective policy allow_once.enabled and allow_once.max_ttl_seconds
+    guard_path = Path(__file__).resolve().parent / "global-harness-guard.py"
+    if guard_path.is_file():
+        gspec = importlib.util.spec_from_file_location("_harness_ao_guard_pol", guard_path)
+        if gspec and gspec.loader:
+            gmod = importlib.util.module_from_spec(gspec)
+            sys.modules[gspec.name] = gmod
+            gspec.loader.exec_module(gmod)
+            pol, pol_err = gmod.load_effective_policy(default_cwd=str(chal.get("cwd") or "."))
+            if pol_err or pol is None:
+                raise AllowOnceError(f"Effective policy error; refusing allow-once: {pol_err}")
+            if not pol.allow_once.enabled:
+                raise AllowOnceError("allow_once is disabled by effective policy.")
+            if ttl > pol.allow_once.max_ttl_seconds:
+                raise AllowOnceError(
+                    f"Requested TTL {ttl}s exceeds effective policy allow_once.max_ttl_seconds ({pol.allow_once.max_ttl_seconds}s)."
+                )
+
     user_echo = _read_human_confirmation(chal) if confirm_input is None else confirm_input
     if user_echo != str(chal.get("command", "")):
         _check_and_bump_rate_limit(chal_dir, now_ts, record_failure=True)

@@ -228,6 +228,14 @@ class TestAllowOnceApprovalConsumptionAndSecurityInvariants:
         )
         assert consumed is None
 
+        # Effective policy max_ttl_seconds is enforced by approve_challenge
+        pdir = ao_env["xdg_cfg"] / "agent-harness-kit"
+        pdir.mkdir(parents=True, exist_ok=True)
+        (pdir / "policy.json").write_text(json.dumps({"version": 1, "allow_once": {"max_ttl_seconds": 30}}), encoding="utf-8")
+        code_ttl = ao.issue_challenge(repo_root=str(ao_env["work"]), cwd=str(ao_env["work"]), command=cmd, rule_id="core.git.push")
+        with pytest.raises(ao.AllowOnceError, match="max_ttl_seconds"):
+            ao.approve_challenge(code_ttl, ttl_seconds=60, confirm_input=cmd, require_tty=False)
+
     def test_concurrent_double_consume_allows_strictly_once(self, ao_env):
         ao = load_mod("ao_mod_race", AO_PATH)
         cmd = "git push --force origin race"

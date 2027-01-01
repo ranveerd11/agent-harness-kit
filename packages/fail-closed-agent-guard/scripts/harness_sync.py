@@ -378,14 +378,25 @@ def sync_bundle(
     _allow_local_for_test: bool = False,
 ) -> dict[str, Any]:
     """Fetch, scan, validate, monotonically merge, and atomically apply a pinned org policy bundle."""
-    if not _allow_local_for_test:
-        validate_sync_url(url)
-    validate_ref(ref, require_sha=require_sha)
-
     guard_mod = _import_sibling("guard", "global-harness-guard.py")
     audit_mod = _import_sibling("audit", "harness_audit.py")
     sroot = audit_mod.resolve_state_dir()
     backups_root = audit_mod.ensure_secure_state_subdir("sync-backups", state_root=sroot, create=True)
+
+    # Enforce existing global policy sync.require_sha and sync.allowed_urls BEFORE fetching
+    eff_pol, eff_err = guard_mod.load_effective_policy()
+    if eff_err or eff_pol is None:
+        raise SyncError(f"Existing policy invalid; refusing sync: {eff_err}")
+    effective_require_sha = bool(require_sha or eff_pol.sync.require_sha)
+
+    if not _allow_local_for_test:
+        validate_sync_url(url)
+        if eff_pol.sync.allowed_urls:
+            import fnmatch
+
+            if not any(url.startswith(pat) or fnmatch.fnmatch(url, pat) for pat in eff_pol.sync.allowed_urls):
+                raise SyncError(f"Sync URL '{url}' is not permitted by policy sync.allowed_urls.")
+    validate_ref(ref, require_sha=effective_require_sha)
 
     home = Path.home().expanduser().resolve(strict=False)
     xdg_cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config")).expanduser().resolve(strict=False)

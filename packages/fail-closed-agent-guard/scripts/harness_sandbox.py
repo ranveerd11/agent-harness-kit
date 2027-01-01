@@ -389,6 +389,20 @@ def build_bwrap_argv(
         argv.extend(["--ro-bind-try", py_prefix, py_prefix])
 
     argv.extend(["--bind", profile.workspace_root, profile.workspace_root])
+    if profile.tmpdir and profile.tmpdir != "/tmp":
+        argv.extend(["--bind", profile.tmpdir, profile.tmpdir])
+
+    # Re-mask any denied_paths or blocked_sockets that fall inside workspace_root
+    # (for example if workspace_root is HOME or a parent directory of ~/.ssh or XDG_STATE_HOME).
+    ws_prefix = profile.workspace_root.rstrip("/") + "/"
+    for masked in dict.fromkeys([*profile.denied_paths, *profile.blocked_sockets]):
+        if masked == profile.workspace_root or masked.startswith(ws_prefix):
+            mp = Path(masked)
+            if mp.is_file() or mp.is_socket():
+                argv.extend(["--ro-bind", "/dev/null", masked])
+            else:
+                argv.extend(["--tmpfs", masked])
+
     argv.extend(["--chdir", profile.workspace_root])
     argv.append("--")
     argv.extend(cmd)

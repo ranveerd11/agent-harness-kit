@@ -224,8 +224,18 @@ class TestSyncApplyMonotonicityAndRollback:
         with pytest.raises(sync.SyncError, match="scan"):
             sync.sync_bundle(url=str(r4), ref=sha4, _allow_local_for_test=True)
 
-        # Existing policy untouched after all 4 failures
+        # Existing policy untouched after all failures
         assert (cfg_dir / "policy.json").read_text(encoding="utf-8") == orig
+
+        # 6. Policy sync.require_sha=True and sync.allowed_urls enforced before fetch
+        (cfg_dir / "policy.json").write_text(
+            json.dumps({"version": 1, "sync": {"require_sha": True, "allowed_urls": ["https://github.com/acme/"]}}),
+            encoding="utf-8",
+        )
+        with pytest.raises(sync.SyncError, match="allowed_urls"):
+            sync.sync_bundle(url="https://github.com/evil/policy.git", ref="a" * 40, require_sha=True)
+        with pytest.raises(sync.SyncError, match="SHA"):
+            sync.sync_bundle(url="https://github.com/acme/policy.git", ref="v1.0.0", require_sha=False)
 
 
 class TestReusableGitHubCheckAction:

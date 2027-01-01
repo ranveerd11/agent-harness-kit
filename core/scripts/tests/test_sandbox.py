@@ -91,6 +91,14 @@ class TestSandboxProfilesAndEnvScrubbing:
         assert ws_str in argv
         assert argv[-2:] == ["echo", "hello"]
 
+        # When workspace_root is HOME, denied paths inside HOME are re-masked AFTER --bind HOME
+        prof_home = sb.build_profile(workspace=sb_env["home"], network="off", tmpdir=sb_env["work"])
+        argv_home = sb.build_bwrap_argv(prof_home, ["echo", "hi"], bwrap_bin="/usr/bin/bwrap")
+        bind_idx = argv_home.index("--bind")
+        ssh_str = str((sb_env["home"] / ".ssh").resolve())
+        assert ssh_str in argv_home[bind_idx + 3 :], "Denied path inside HOME workspace must be re-masked after --bind"
+        assert str(sb_env["work"].resolve()) in argv_home
+
     def test_srt_json_profile_includes_domain_allowlist_and_deny_read(self, sb_env):
         sb = load_sandbox()
         prof = sb.build_profile(

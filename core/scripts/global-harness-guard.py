@@ -2367,6 +2367,7 @@ def check_human_only_cli_segment(argv: list[str]) -> str | None:
         rest = argv[1:]
     elif binary.startswith("python"):
         py_value_flags = {"-W", "-X", "-Q", "--check-hash-based-pycs"}
+        human_only_mod_names = frozenset({"harness_allow_once", "harness_undo", "harness_sync", "harness_sandbox"})
         idx = 1
         while idx < len(argv):
             tok = argv[idx]
@@ -2379,14 +2380,30 @@ def check_human_only_cli_segment(argv: list[str]) -> str | None:
                     if script_name in HUMAN_ONLY_SIBLING_SCRIPTS:
                         return f"[core.human_only.script] Agent invocation of '{script_name}' is unconditionally blocked."
                 break
-            if tok == "-c":
+            if tok == "-c" or (tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:] and "m" not in tok[1:]):
                 break
             if tok in py_value_flags:
                 idx += 2
                 continue
-            if tok == "-m" and idx + 1 < len(argv):
-                if argv[idx + 1] in {"harness_kit.cli", "harness_kit"}:
-                    rest = argv[idx + 2 :]
+            # Handle -m <mod>, -m<mod>, and combined short flags like -um <mod> / -um<mod>
+            if tok.startswith("-") and not tok.startswith("--") and "m" in tok[1:]:
+                m_pos = tok.index("m", 1)
+                attached_mod = tok[m_pos + 1 :]
+                if attached_mod:
+                    mod_name = attached_mod
+                    mod_rest = argv[idx + 1 :]
+                elif idx + 1 < len(argv):
+                    mod_name = argv[idx + 1]
+                    mod_rest = argv[idx + 2 :]
+                else:
+                    break
+                leaf_mod = mod_name.rsplit(".", 1)[-1]
+                if mod_name in {"harness_kit.cli", "harness_kit"}:
+                    rest = mod_rest
+                elif leaf_mod == "harness_allow_once":
+                    return "[core.allow_once.self-approve] Agent invocation of harness_allow_once module is unconditionally blocked."
+                elif leaf_mod in human_only_mod_names:
+                    return f"[core.human_only.script] Agent invocation of '{leaf_mod}' module is unconditionally blocked."
                 break
             if not tok.startswith("-"):
                 script_name = Path(tok).name

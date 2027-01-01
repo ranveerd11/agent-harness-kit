@@ -394,7 +394,14 @@ def sync_bundle(
         if eff_pol.sync.allowed_urls:
             import fnmatch
 
-            if not any(url.startswith(pat) or fnmatch.fnmatch(url, pat) for pat in eff_pol.sync.allowed_urls):
+            def _url_allowed(candidate: str, pattern: str) -> bool:
+                if any(ch in pattern for ch in ("*", "?", "[")):
+                    return fnmatch.fnmatch(candidate, pattern)
+                if pattern.endswith("/"):
+                    return candidate.startswith(pattern)
+                return candidate == pattern or candidate.startswith(pattern + "/")
+
+            if not any(_url_allowed(url, pat) for pat in eff_pol.sync.allowed_urls):
                 raise SyncError(f"Sync URL '{url}' is not permitted by policy sync.allowed_urls.")
     validate_ref(ref, require_sha=effective_require_sha)
 

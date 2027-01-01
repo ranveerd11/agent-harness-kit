@@ -142,20 +142,27 @@ def _load_or_create_install_secret(state_root: Path) -> bytes:
         return raw
 
     key_bytes = secrets.token_hex(32).encode("ascii")
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-secret-", dir=str(state_root))
     try:
-        fd = os.open(str(secret_path), flags, 0o600)
+        os.chmod(tmp_name, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(key_bytes + b"\n")
+            fh.flush()
         try:
-            os.write(fd, key_bytes + b"\n")
-        finally:
-            os.close(fd)
-        return key_bytes
-    except FileExistsError:
-        if not _verify_secure_file(secret_path):
-            raise OSError(f"Unsafe install_secret file after race: {secret_path}")
-        return secret_path.read_bytes().strip()
+            os.link(tmp_name, secret_path)
+            return key_bytes
+        except FileExistsError:
+            if not _verify_secure_file(secret_path):
+                raise OSError(f"Unsafe install_secret file after race: {secret_path}")
+            raw = secret_path.read_bytes().strip()
+            if len(raw) < 32:
+                raise OSError("Corrupted or truncated install_secret after race; refusing to proceed.")
+            return raw
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
 
 
 def _canonical_path(path_str: str) -> str:

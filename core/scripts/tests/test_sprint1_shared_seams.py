@@ -79,7 +79,7 @@ class TestSiblingIntegrityAndSchemaHandshake:
         evil_dir = tmp_path / "evil"
         evil_dir.mkdir()
         (evil_dir / "harness_packs.py").write_text(
-            'HARNESS_SCHEMA_VERSION = "1.1.0"\nPWNED = True\n',
+            'HARNESS_SCHEMA_VERSION = "1.2.0"\nPWNED = True\n',
             encoding="utf-8",
         )
         env = dict(os.environ)

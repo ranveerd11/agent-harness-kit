@@ -27,7 +27,7 @@ import sys
 import time
 from typing import Any, Optional
 
-HARNESS_SCHEMA_VERSION = "1.1.0"
+HARNESS_SCHEMA_VERSION = "1.2.0"
 
 FILE_WRITE_TOOLS = frozenset(
     {

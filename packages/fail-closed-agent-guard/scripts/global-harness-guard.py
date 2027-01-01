@@ -24,14 +24,25 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-HARNESS_SCHEMA_VERSION = "1.1.0"
+HARNESS_SCHEMA_VERSION = "1.2.0"
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if not sys.path or sys.path[0] != _SCRIPT_DIR:
     sys.path.insert(0, _SCRIPT_DIR)
 
 _SIBLING_CACHE: dict[str, Any] = {}
-_LAST_EVAL_META: dict[str, Any] = {"rule_id": "", "exempted_by": None}
-_ALLOWED_SIBLINGS = frozenset({"harness_packs", "harness_audit", "harness_loop_breaker", "harness_scan"})
+_LAST_EVAL_META: dict[str, Any] = {"rule_id": "", "exempted_by": None, "event_override": None}
+_ALLOWED_SIBLINGS = frozenset(
+    {
+        "harness_packs",
+        "harness_audit",
+        "harness_loop_breaker",
+        "harness_scan",
+        "harness_sandbox",
+        "harness_allow_once",
+        "harness_undo",
+        "harness_sync",
+    }
+)
 
 
 def _import_sibling(module_name: str) -> Any:
@@ -134,6 +145,10 @@ PROTECTED_HARNESS_FILENAMES = frozenset(
         "harness_audit.py",
         "harness_loop_breaker.py",
         "harness_scan.py",
+        "harness_sandbox.py",
+        "harness_allow_once.py",
+        "harness_undo.py",
+        "harness_sync.py",
         "post-tool-secret-scrubber.py",
         "openqodex-push-gate.py",
         "openqodex-push-gate.sh",
@@ -183,6 +198,33 @@ SENSITIVE_FILENAMES = frozenset(
     }
 )
 SENSITIVE_HOME_DIRS = (".ssh", ".aws", ".gnupg")
+PROTECTED_STATE_SUBDIRS = frozenset({"approvals", "challenges", "snapshots", "sync-backups"})
+PROTECTED_STATE_FILES = frozenset({"install_secret"})
+HUMAN_ONLY_CLI_SUBCOMMANDS = frozenset({"allow-once", "undo", "sync"})
+HUMAN_ONLY_SIBLING_SCRIPTS = frozenset(
+    {"harness_allow_once.py", "harness_undo.py", "harness_sync.py", "harness_sandbox.py"}
+)
+# Compile-time monotonic denylist of rule prefixes that allow-once or synced
+# bundles can never override.
+NON_OVERRIDABLE_RULE_PREFIXES = frozenset(
+    {
+        "core.rbac.",
+        "core.secret.",
+        "core.policy.self-protect",
+        "core.harness.self-protect",
+        "core.allow_once.self-approve",
+        "core.human_only.",
+        "core.env.spoof",
+        "core.audit.required",
+    }
+)
+
+
+def is_non_overridable_rule(rule_id: str) -> bool:
+    rid = (rule_id or "").strip().lower()
+    if not rid:
+        return False
+    return any(rid == prefix or rid.startswith(prefix) for prefix in NON_OVERRIDABLE_RULE_PREFIXES)
 SHELL_READ_BINARIES = frozenset(
     {"cat", "head", "tail", "less", "more", "sed", "awk", "grep", "rg", "base64", "cp", "scp"}
 )
@@ -481,6 +523,35 @@ class CircuitBreakerConfig:
 
 
 @dataclass(frozen=True)
+class SandboxConfig:
+    required: bool = False
+    backend: str = "auto"  # auto | srt | sandbox-exec | bwrap
+    network: str = "off"  # off | allowlist | on
+    allowed_domains: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AllowOnceConfig:
+    enabled: bool = True
+    max_ttl_seconds: int = 300
+    challenge_ttl_seconds: int = 300
+
+
+@dataclass(frozen=True)
+class UndoConfig:
+    auto_snapshot: bool = False
+    max_snapshots: int = 20
+    max_age_days: int = 7
+    max_bytes: int = 50 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class SyncConfig:
+    require_sha: bool = True
+    allowed_urls: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class CompiledPolicyLayer:
     packs: frozenset[str] = frozenset()
     deny_commands: tuple[re.Pattern[str], ...] = ()
@@ -500,6 +571,19 @@ class CompiledPolicyLayer:
     cb_command_thrash_limit: Optional[int] = None
     cb_edit_churn_limit: Optional[int] = None
     cb_window_seconds: Optional[int] = None
+    sandbox_required: Optional[bool] = None
+    sandbox_backend: Optional[str] = None
+    sandbox_network: Optional[str] = None
+    sandbox_allowed_domains: Optional[tuple[str, ...]] = None
+    allow_once_enabled: Optional[bool] = None
+    allow_once_max_ttl_seconds: Optional[int] = None
+    allow_once_challenge_ttl_seconds: Optional[int] = None
+    undo_auto_snapshot: Optional[bool] = None
+    undo_max_snapshots: Optional[int] = None
+    undo_max_age_days: Optional[int] = None
+    undo_max_bytes: Optional[int] = None
+    sync_require_sha: Optional[bool] = None
+    sync_allowed_urls: Optional[tuple[str, ...]] = None
 
 
 @dataclass(frozen=True)
@@ -510,6 +594,10 @@ class EffectivePolicy:
     repo_packs: frozenset[str] = frozenset()
     audit: AuditConfig = field(default_factory=AuditConfig)
     circuit_breaker: CircuitBreakerConfig = field(default_factory=CircuitBreakerConfig)
+    sandbox: SandboxConfig = field(default_factory=SandboxConfig)
+    allow_once: AllowOnceConfig = field(default_factory=AllowOnceConfig)
+    undo: UndoConfig = field(default_factory=UndoConfig)
+    sync: SyncConfig = field(default_factory=SyncConfig)
 
 
 def _parse_yaml_scalar(raw: str) -> Any:
@@ -906,7 +994,19 @@ def _validate_and_compile_policy(
     if isinstance(version, bool) or version != 1:
         return None, f"Policy '{source}': unsupported or missing 'version' ({version!r}); expected 1 (upgrade guard or fix policy)."
 
-    allowed_top = {"version", "packs", "deny", "ask", "allow_safe_exceptions", "audit", "circuit_breaker"}
+    allowed_top = {
+        "version",
+        "packs",
+        "deny",
+        "ask",
+        "allow_safe_exceptions",
+        "audit",
+        "circuit_breaker",
+        "sandbox",
+        "allow_once",
+        "undo",
+        "sync",
+    }
     unknown_top = set(raw.keys()) - allowed_top
     if unknown_top:
         return None, f"Policy '{source}': unknown top-level key(s) {sorted(unknown_top)}."
@@ -997,6 +1097,91 @@ def _validate_and_compile_policy(
     if is_repo_local and cb_enabled is False:
         return None, f"Policy '{source}': monotonicity violation - repo-local policy cannot disable 'circuit_breaker'."
 
+    sandbox_raw = raw.get("sandbox") or {}
+    if not isinstance(sandbox_raw, dict):
+        return None, f"Policy '{source}': 'sandbox' must be a mapping."
+    unknown_sb = set(sandbox_raw.keys()) - {"required", "backend", "network", "allowed_domains"}
+    if unknown_sb:
+        return None, f"Policy '{source}': unknown 'sandbox' key(s) {sorted(unknown_sb)}."
+    sb_required, err = _validate_bool_opt(sandbox_raw, "required", "sandbox", source)
+    if err:
+        return None, err
+    if is_repo_local and sb_required is False:
+        return None, f"Policy '{source}': monotonicity violation - repo-local policy cannot set 'sandbox.required: false'."
+    sb_backend: Optional[str] = None
+    if "backend" in sandbox_raw:
+        raw_be = sandbox_raw["backend"]
+        if not isinstance(raw_be, str) or raw_be not in {"auto", "srt", "sandbox-exec", "bwrap"}:
+            return None, f"Policy '{source}': 'sandbox.backend' must be auto, srt, sandbox-exec, or bwrap."
+        sb_backend = raw_be
+    sb_network: Optional[str] = None
+    if "network" in sandbox_raw:
+        raw_net = sandbox_raw["network"]
+        if not isinstance(raw_net, str) or raw_net not in {"off", "allowlist", "on"}:
+            return None, f"Policy '{source}': 'sandbox.network' must be off, allowlist, or on."
+        sb_network = raw_net
+    sb_domains: Optional[tuple[str, ...]] = None
+    if "allowed_domains" in sandbox_raw:
+        dom_list, err = _validate_policy_glob_list(sandbox_raw["allowed_domains"], "sandbox.allowed_domains", source)
+        if err:
+            return None, err
+        sb_domains = dom_list
+
+    ao_raw = raw.get("allow_once") or {}
+    if not isinstance(ao_raw, dict):
+        return None, f"Policy '{source}': 'allow_once' must be a mapping."
+    unknown_ao = set(ao_raw.keys()) - {"enabled", "max_ttl_seconds", "challenge_ttl_seconds"}
+    if unknown_ao:
+        return None, f"Policy '{source}': unknown 'allow_once' key(s) {sorted(unknown_ao)}."
+    ao_enabled, err = _validate_bool_opt(ao_raw, "enabled", "allow_once", source)
+    if err:
+        return None, err
+    ao_max_ttl, err = _validate_int_opt(ao_raw, "max_ttl_seconds", "allow_once", source, 10, 300)
+    if err:
+        return None, err
+    ao_chal_ttl, err = _validate_int_opt(ao_raw, "challenge_ttl_seconds", "allow_once", source, 30, 300)
+    if err:
+        return None, err
+
+    undo_raw = raw.get("undo") or {}
+    if not isinstance(undo_raw, dict):
+        return None, f"Policy '{source}': 'undo' must be a mapping."
+    unknown_undo = set(undo_raw.keys()) - {"auto_snapshot", "max_snapshots", "max_age_days", "max_bytes"}
+    if unknown_undo:
+        return None, f"Policy '{source}': unknown 'undo' key(s) {sorted(unknown_undo)}."
+    undo_auto, err = _validate_bool_opt(undo_raw, "auto_snapshot", "undo", source)
+    if err:
+        return None, err
+    if is_repo_local and undo_auto is False:
+        return None, f"Policy '{source}': monotonicity violation - repo-local policy cannot set 'undo.auto_snapshot: false'."
+    undo_max_snaps, err = _validate_int_opt(undo_raw, "max_snapshots", "undo", source, 1, 100)
+    if err:
+        return None, err
+    undo_max_days, err = _validate_int_opt(undo_raw, "max_age_days", "undo", source, 1, 30)
+    if err:
+        return None, err
+    undo_max_bytes, err = _validate_int_opt(undo_raw, "max_bytes", "undo", source, 1024 * 1024, 512 * 1024 * 1024)
+    if err:
+        return None, err
+
+    sync_raw = raw.get("sync") or {}
+    if not isinstance(sync_raw, dict):
+        return None, f"Policy '{source}': 'sync' must be a mapping."
+    unknown_sync = set(sync_raw.keys()) - {"require_sha", "allowed_urls"}
+    if unknown_sync:
+        return None, f"Policy '{source}': unknown 'sync' key(s) {sorted(unknown_sync)}."
+    sync_req_sha, err = _validate_bool_opt(sync_raw, "require_sha", "sync", source)
+    if err:
+        return None, err
+    if is_repo_local and sync_req_sha is False:
+        return None, f"Policy '{source}': monotonicity violation - repo-local policy cannot set 'sync.require_sha: false'."
+    sync_urls: Optional[tuple[str, ...]] = None
+    if "allowed_urls" in sync_raw:
+        url_list, err = _validate_policy_glob_list(sync_raw["allowed_urls"], "sync.allowed_urls", source)
+        if err:
+            return None, err
+        sync_urls = url_list
+
     deny_cmds, err = _compile_policy_regex_list(deny_raw.get("commands"), "deny.commands", source)
     if err:
         return None, err
@@ -1047,6 +1232,19 @@ def _validate_and_compile_policy(
             cb_command_thrash_limit=cb_thrash,
             cb_edit_churn_limit=cb_churn,
             cb_window_seconds=cb_window,
+            sandbox_required=sb_required,
+            sandbox_backend=sb_backend,
+            sandbox_network=sb_network,
+            sandbox_allowed_domains=sb_domains,
+            allow_once_enabled=ao_enabled,
+            allow_once_max_ttl_seconds=ao_max_ttl,
+            allow_once_challenge_ttl_seconds=ao_chal_ttl,
+            undo_auto_snapshot=undo_auto,
+            undo_max_snapshots=undo_max_snaps,
+            undo_max_age_days=undo_max_days,
+            undo_max_bytes=undo_max_bytes,
+            sync_require_sha=sync_req_sha,
+            sync_allowed_urls=sync_urls,
         ),
         None,
     )
@@ -1137,6 +1335,24 @@ def load_effective_policy(default_cwd: Optional[str] = None) -> tuple[Optional[E
     cb_churn = 6 if global_layer.cb_edit_churn_limit is None else global_layer.cb_edit_churn_limit
     cb_window = 600 if global_layer.cb_window_seconds is None else global_layer.cb_window_seconds
 
+    net_rank = {"off": 0, "allowlist": 1, "on": 2}
+    sb_required = False if global_layer.sandbox_required is None else global_layer.sandbox_required
+    sb_backend = "auto" if global_layer.sandbox_backend is None else global_layer.sandbox_backend
+    sb_network = "off" if global_layer.sandbox_network is None else global_layer.sandbox_network
+    sb_domains: Optional[tuple[str, ...]] = global_layer.sandbox_allowed_domains
+
+    ao_enabled = True if global_layer.allow_once_enabled is None else global_layer.allow_once_enabled
+    ao_max_ttl = 300 if global_layer.allow_once_max_ttl_seconds is None else global_layer.allow_once_max_ttl_seconds
+    ao_chal_ttl = 300 if global_layer.allow_once_challenge_ttl_seconds is None else global_layer.allow_once_challenge_ttl_seconds
+
+    undo_auto = False if global_layer.undo_auto_snapshot is None else global_layer.undo_auto_snapshot
+    undo_max_snaps = 20 if global_layer.undo_max_snapshots is None else global_layer.undo_max_snapshots
+    undo_max_days = 7 if global_layer.undo_max_age_days is None else global_layer.undo_max_age_days
+    undo_max_bytes = (50 * 1024 * 1024) if global_layer.undo_max_bytes is None else global_layer.undo_max_bytes
+
+    sync_req_sha = True if global_layer.sync_require_sha is None else global_layer.sync_require_sha
+    sync_urls: Optional[tuple[str, ...]] = global_layer.sync_allowed_urls
+
     for layer in repo_layers:
         repo_packs.update(layer.packs)
         if layer.audit_enabled is True:
@@ -1160,6 +1376,62 @@ def load_effective_policy(default_cwd: Optional[str] = None) -> tuple[Optional[E
         if layer.cb_window_seconds is not None:
             cb_window = max(cb_window, layer.cb_window_seconds)
 
+        if layer.sandbox_required is True:
+            sb_required = True
+        if layer.sandbox_backend is not None and sb_backend == "auto":
+            sb_backend = layer.sandbox_backend
+        if layer.sandbox_network is not None:
+            if net_rank[layer.sandbox_network] > net_rank[sb_network]:
+                return None, (
+                    f"Monotonicity violation: repo-local policy cannot widen sandbox.network "
+                    f"from '{sb_network}' to '{layer.sandbox_network}'."
+                )
+            sb_network = layer.sandbox_network
+        if layer.sandbox_allowed_domains is not None:
+            if sb_domains is not None:
+                extra = set(layer.sandbox_allowed_domains) - set(sb_domains)
+                if extra:
+                    return None, (
+                        f"Monotonicity violation: repo-local sandbox.allowed_domains cannot add "
+                        f"domains outside global allowlist ({sorted(extra)})."
+                    )
+                sb_domains = tuple(d for d in sb_domains if d in set(layer.sandbox_allowed_domains))
+            else:
+                sb_domains = layer.sandbox_allowed_domains
+
+        if layer.allow_once_enabled is True and ao_enabled is False:
+            return None, "Monotonicity violation: repo-local policy cannot re-enable allow_once when disabled globally."
+        if layer.allow_once_enabled is False:
+            ao_enabled = False
+        if layer.allow_once_max_ttl_seconds is not None:
+            if layer.allow_once_max_ttl_seconds > ao_max_ttl:
+                return None, "Monotonicity violation: repo-local policy cannot raise allow_once.max_ttl_seconds."
+            ao_max_ttl = min(ao_max_ttl, layer.allow_once_max_ttl_seconds)
+        if layer.allow_once_challenge_ttl_seconds is not None:
+            if layer.allow_once_challenge_ttl_seconds > ao_chal_ttl:
+                return None, "Monotonicity violation: repo-local policy cannot raise allow_once.challenge_ttl_seconds."
+            ao_chal_ttl = min(ao_chal_ttl, layer.allow_once_challenge_ttl_seconds)
+
+        if layer.undo_auto_snapshot is True:
+            undo_auto = True
+        if layer.undo_max_snapshots is not None:
+            undo_max_snaps = min(undo_max_snaps, layer.undo_max_snapshots)
+        if layer.undo_max_age_days is not None:
+            undo_max_days = min(undo_max_days, layer.undo_max_age_days)
+        if layer.undo_max_bytes is not None:
+            undo_max_bytes = min(undo_max_bytes, layer.undo_max_bytes)
+
+        if layer.sync_require_sha is True:
+            sync_req_sha = True
+        if layer.sync_allowed_urls is not None:
+            if sync_urls is not None:
+                extra_u = set(layer.sync_allowed_urls) - set(sync_urls)
+                if extra_u:
+                    return None, "Monotonicity violation: repo-local sync.allowed_urls cannot widen global allowlist."
+                sync_urls = tuple(u for u in sync_urls if u in set(layer.sync_allowed_urls))
+            else:
+                sync_urls = layer.sync_allowed_urls
+
     effective_packs = global_layer.packs | frozenset(repo_packs)
     return (
         EffectivePolicy(
@@ -1178,6 +1450,27 @@ def load_effective_policy(default_cwd: Optional[str] = None) -> tuple[Optional[E
                 command_thrash_limit=cb_thrash,
                 edit_churn_limit=cb_churn,
                 window_seconds=cb_window,
+            ),
+            sandbox=SandboxConfig(
+                required=sb_required,
+                backend=sb_backend,
+                network=sb_network,
+                allowed_domains=sb_domains or (),
+            ),
+            allow_once=AllowOnceConfig(
+                enabled=ao_enabled,
+                max_ttl_seconds=ao_max_ttl,
+                challenge_ttl_seconds=ao_chal_ttl,
+            ),
+            undo=UndoConfig(
+                auto_snapshot=undo_auto,
+                max_snapshots=undo_max_snaps,
+                max_age_days=undo_max_days,
+                max_bytes=undo_max_bytes,
+            ),
+            sync=SyncConfig(
+                require_sha=sync_req_sha,
+                allowed_urls=sync_urls or (),
             ),
         ),
         None,
@@ -1613,6 +1906,13 @@ def _unwrap_command_prefix_ex(argv: list[str]) -> tuple[list[str], bool, list[st
         "XDG_CONFIG_HOME",
         "XDG_STATE_HOME",
         "PYTHONSTARTUP",
+        "HFY_SANDBOX_DISABLE",
+        "HFY_SANDBOX_BACKEND",
+        "HFY_ALLOW_ONCE_DISABLE",
+        "HFY_ALLOW_ONCE_DIR",
+        "HFY_SNAPSHOT_DIR",
+        "HFY_SYNC_DIR",
+        "HARNESS_KIT_BUNDLE_ROOT",
     }
     while tokens:
         idx = 0
@@ -2057,6 +2357,53 @@ def check_protected_harness_segment(argv: list[str], base_cwd: str | None = None
     return None
 
 
+def check_human_only_cli_segment(argv: list[str]) -> str | None:
+    """Unconditionally block agent shell calls to human-only control-plane CLIs."""
+    if not argv:
+        return None
+    binary = Path(argv[0]).name
+    rest: list[str] | None = None
+    if binary in {"harness-kit", "agent-harness-kit"}:
+        rest = argv[1:]
+    elif binary.startswith("python"):
+        idx = 1
+        while idx < len(argv):
+            tok = argv[idx]
+            if tok == "-m" and idx + 1 < len(argv) and argv[idx + 1] in {"harness_kit.cli", "harness_kit"}:
+                rest = argv[idx + 2 :]
+                break
+            if not tok.startswith("-"):
+                script_name = Path(tok).name
+                if script_name == "harness_allow_once.py":
+                    return "[core.allow_once.self-approve] Agent invocation of harness_allow_once.py is unconditionally blocked."
+                if script_name in HUMAN_ONLY_SIBLING_SCRIPTS:
+                    return f"[core.human_only.script] Agent invocation of '{script_name}' is unconditionally blocked."
+                break
+            idx += 1
+
+    if rest is not None:
+        subcmd = ""
+        sub_args: list[str] = []
+        for idx, tok in enumerate(rest):
+            if not tok.startswith("-"):
+                subcmd = tok
+                sub_args = rest[idx + 1 :]
+                break
+        if subcmd == "allow-once":
+            return "[core.allow_once.self-approve] Agent invocation of 'harness-kit allow-once' is unconditionally blocked; run in an interactive human terminal."
+        if subcmd in {"undo", "sync"}:
+            return f"[core.human_only.{subcmd}] Agent invocation of 'harness-kit {subcmd}' is unconditionally blocked; run in an interactive human terminal."
+        if subcmd == "sandbox" and any(a in {"--disable", "--no-sandbox", "--off"} for a in sub_args):
+            return "[core.human_only.sandbox] Disabling OS sandboxing from an agent command is blocked."
+
+    # Catch direct script invocation of human-only sibling files (e.g. ./harness_allow_once.py)
+    if binary == "harness_allow_once.py":
+        return "[core.allow_once.self-approve] Agent invocation of harness_allow_once.py is unconditionally blocked."
+    if binary in HUMAN_ONLY_SIBLING_SCRIPTS:
+        return f"[core.human_only.script] Agent invocation of '{binary}' is unconditionally blocked."
+    return None
+
+
 def check_fs_segment(argv: list[str], base_cwd: str | None = None) -> str | None:
     binary = Path(argv[0]).name
     non_flag_args = [t for t in argv[1:] if not t.startswith("-")]
@@ -2070,12 +2417,19 @@ def check_fs_segment(argv: list[str], base_cwd: str | None = None) -> str | None
         for target in non_flag_args:
             if is_sensitive_secret_path(target, base_cwd=base_cwd):
                 return f"Reading sensitive secret file '{target}' via shell command is blocked by global harness."
+            if is_sensitive_state_read_target(target, base_cwd=base_cwd):
+                return f"[core.harness.self-protect] Reading protected harness state '{target}' via shell command is blocked."
     if INTERPRETER_BIN_RE.match(binary):
         for code in _extract_inline_code_args(argv):
             if contains_inline_secret_reference(code, base_cwd=base_cwd):
                 return f"Inline '{binary}' snippet referencing sensitive secret file is blocked by global harness."
             if contains_inline_protected_policy_mutation(code, base_cwd=base_cwd):
                 return f"Inline '{binary}' snippet mutating protected policy file is blocked by global harness."
+            low_code = code.lower()
+            if "allow-once" in low_code or "harness_allow_once" in low_code:
+                return "[core.allow_once.self-approve] Inline code referencing allow-once is unconditionally blocked."
+            if any(tok in low_code for tok in ("install_secret", "/challenges", "/approvals", "/snapshots", "/sync-backups")):
+                return "[core.harness.self-protect] Inline code referencing protected harness state is blocked."
             if os.environ.get("HFY_ALLOW_HARNESS_EDIT") != "1":
                 if contains_inline_protected_harness_mutation(code, base_cwd=base_cwd):
                     return f"Inline '{binary}' snippet mutating protected harness file is blocked by global harness."
@@ -2368,6 +2722,10 @@ def evaluate_command(
             if prot_reason:
                 return "deny", prot_reason
 
+            human_only_reason = check_human_only_cli_segment(argv)
+            if human_only_reason:
+                return "deny", human_only_reason
+
             reason: str | None = None
             if binary == "git":
                 reason = check_git_segment(
@@ -2515,6 +2873,30 @@ def is_protected_policy_target(file_path: str, base_cwd: str | None = None) -> b
     ):
         return True
     return is_protected_state_target(file_path, base_cwd=base_cwd)
+
+
+def is_sensitive_state_read_target(file_path: str, base_cwd: str | None = None) -> bool:
+    """Block agent reads of approval tokens, challenge nonces, install_secret, snapshots, and sync backups."""
+    if not file_path or not file_path.strip():
+        return False
+    resolved = _normalize_candidate_path(file_path.strip(), base_cwd=base_cwd)
+    home = Path.home().resolve(strict=False)
+    xdg_state = Path(os.environ.get("XDG_STATE_HOME") or (home / ".local" / "state")).expanduser().resolve(strict=False)
+    state_root = (xdg_state / "agent-harness-kit").resolve(strict=False)
+    if resolved == state_root:
+        return False
+    if state_root not in resolved.parents:
+        return False
+    try:
+        rel = resolved.relative_to(state_root)
+    except ValueError:
+        return False
+    parts = rel.parts
+    if not parts:
+        return False
+    if parts[0] in PROTECTED_STATE_SUBDIRS or parts[0] in PROTECTED_STATE_FILES:
+        return True
+    return False
 
 
 def is_protected_state_target(file_path: str, base_cwd: str | None = None) -> bool:
@@ -2710,6 +3092,8 @@ def _infer_rule_id(decision: str, reason: str, explicit_rule_id: str) -> str:
     low = (reason or "").lower()
     if "read-only tier role" in low:
         return "core.rbac.read-only"
+    if "overriding or clearing harness environment" in low:
+        return "core.env.spoof"
     if "sensitive secret" in low or "sensitive credential" in low:
         return "core.secret.path"
     if "protected policy" in low:
@@ -2758,10 +3142,11 @@ def _record_pre_tool_audit(
     rule_id = _infer_rule_id(decision, reason, str(_LAST_EVAL_META.get("rule_id") or ""))
     exempted_by = _LAST_EVAL_META.get("exempted_by")
     latency_ms = (time.monotonic() - t0_mono) * 1000.0
+    event_name = str(_LAST_EVAL_META.get("event_override") or "PreToolUse")
     try:
         audit_mod = _import_sibling("harness_audit")
         ok, err_msg = audit_mod.record_audit_event(
-            event="PreToolUse",
+            event=event_name,
             harness=harness,
             repo_root=repo_root,
             session_id=session_id,
@@ -2789,6 +3174,7 @@ def _run_main(cli_args: list[str]) -> int:
     t0_mono = time.monotonic()
     _LAST_EVAL_META["rule_id"] = ""
     _LAST_EVAL_META["exempted_by"] = None
+    _LAST_EVAL_META["event_override"] = None
     explicit_proto, rest_args = _parse_protocol_flag(cli_args)
     if len(rest_args) == 2 and rest_args[0] == "--commit-msg":
         return check_commit_msg_file(Path(rest_args[1]))
@@ -2834,6 +3220,43 @@ def _run_main(cli_args: list[str]) -> int:
     raw_preview_input = tc.command or tc.file_path or json.dumps(tc.raw_args, sort_keys=True)[:512]
 
     def _finish(decision: str, reason: str = "", pol: Optional[EffectivePolicy] = None) -> int:
+        # Thin Sprint 2 seam: allow-once break-glass check / challenge emission
+        if (
+            decision == "deny"
+            and tc.tool_name in SHELL_TOOL_NAMES
+            and tc.command
+            and tc.command != "__INVALID__"
+            and (pol is None or pol.allow_once.enabled)
+        ):
+            eff_rule = _infer_rule_id(decision, reason, str(_LAST_EVAL_META.get("rule_id") or ""))
+            if not is_non_overridable_rule(eff_rule):
+                ao_path = Path(__file__).resolve().parent / "harness_allow_once.py"
+                if ao_path.is_file():
+                    try:
+                        ao_mod = _import_sibling("harness_allow_once")
+                        if getattr(ao_mod, "ACTIVE", False):
+                            chal_ttl = pol.allow_once.challenge_ttl_seconds if pol is not None else 300
+                            ao_dec, ao_reason, ao_meta = ao_mod.check_or_issue_challenge(
+                                repo_root=repo_root,
+                                cwd=default_cwd,
+                                command=tc.command,
+                                rule_id=eff_rule,
+                                reason=reason,
+                                harness=tc.protocol,
+                                session_id=session_id,
+                                challenge_ttl_seconds=chal_ttl,
+                            )
+                            decision, reason = ao_dec, ao_reason
+                            if isinstance(ao_meta, dict):
+                                if ao_meta.get("rule_id"):
+                                    _LAST_EVAL_META["rule_id"] = ao_meta["rule_id"]
+                                if ao_meta.get("exempted_by"):
+                                    _LAST_EVAL_META["exempted_by"] = ao_meta["exempted_by"]
+                                if ao_meta.get("event_override"):
+                                    _LAST_EVAL_META["event_override"] = ao_meta["event_override"]
+                    except Exception as exc:
+                        decision, reason = "deny", f"[core.allow_once.error] Allow-once module error ({exc}); failing closed."
+
         if decision == "allow" and (pol is None or pol.circuit_breaker.enabled):
             cb_cfg = pol.circuit_breaker if pol is not None else CircuitBreakerConfig()
             explicit_enforce = pol is not None and pol.circuit_breaker.mode == "enforce"
@@ -2864,6 +3287,30 @@ def _run_main(cli_args: list[str]) -> int:
                     else:
                         sys.stderr.write(f"Warning: circuit breaker unavailable: {exc}\n")
 
+        # Thin Sprint 2 seam: opt-in pre-mutation snapshot (off by default, fail-open for snapshot step only)
+        if (
+            decision == "allow"
+            and pol is not None
+            and pol.undo.auto_snapshot
+            and tc.tool_name in (SHELL_TOOL_NAMES | FILE_WRITE_TOOLS)
+        ):
+            undo_path = Path(__file__).resolve().parent / "harness_undo.py"
+            if undo_path.is_file():
+                try:
+                    undo_mod = _import_sibling("harness_undo")
+                    if getattr(undo_mod, "ACTIVE", False):
+                        undo_mod.maybe_capture_pre_mutation_snapshot(
+                            repo_root=repo_root,
+                            tool_name=tc.tool_name,
+                            command=tc.command,
+                            file_path=tc.file_path,
+                            max_snapshots=pol.undo.max_snapshots,
+                            max_age_days=pol.undo.max_age_days,
+                            max_bytes=pol.undo.max_bytes,
+                        )
+                except Exception as exc:
+                    sys.stderr.write(f"Warning: pre-mutation snapshot skipped: {exc}\n")
+
         final_dec, final_reason = _record_pre_tool_audit(
             policy=pol,
             harness=tc.protocol,
@@ -2888,6 +3335,8 @@ def _run_main(cli_args: list[str]) -> int:
     if tc.tool_name in FILE_READ_TOOLS or tc.tool_name in FILE_WRITE_TOOLS:
         if tc.file_path and is_sensitive_secret_path(tc.file_path, base_cwd=default_cwd):
             return _finish("deny", f"Accessing sensitive secret file '{tc.file_path}' is blocked by global harness.", policy)
+        if tc.file_path and is_sensitive_state_read_target(tc.file_path, base_cwd=default_cwd):
+            return _finish("deny", f"[core.harness.self-protect] Accessing protected harness state '{tc.file_path}' is blocked.", policy)
 
     if tc.tool_name in FILE_WRITE_TOOLS:
         if tc.file_path and is_protected_policy_target(tc.file_path, base_cwd=default_cwd):

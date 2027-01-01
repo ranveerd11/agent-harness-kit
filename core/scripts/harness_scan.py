@@ -28,7 +28,7 @@ import stat
 import sys
 from typing import Any, Optional
 
-HARNESS_SCHEMA_VERSION = "1.1.0"
+HARNESS_SCHEMA_VERSION = "1.2.0"
 MAX_SCAN_FILE_BYTES = 512 * 1024
 
 SEVERITY_RANK = {"CRITICAL": 3, "HIGH": 2, "MEDIUM": 1}

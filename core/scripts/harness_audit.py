@@ -26,8 +26,19 @@ import sys
 import time
 from typing import Any, Optional
 
-HARNESS_SCHEMA_VERSION = "1.1.0"
+HARNESS_SCHEMA_VERSION = "1.2.0"
 AUDIT_SCHEMA_VERSION = 1
+VALID_AUDIT_EVENTS = frozenset(
+    {
+        "PreToolUse",
+        "PostToolUse",
+        "ALLOW_ONCE_OVERRIDE",
+        "ALLOW_ONCE_DENIED",
+        "UNDO",
+        "SYNC",
+        "SANDBOX_DENY",
+    }
+)
 GENESIS_HASH = "0" * 64
 MAX_PREVIEW_CHARS = 256
 TAIL_SEEK_BYTES = 16384
@@ -115,6 +126,45 @@ def _ensure_secure_dir(dir_path: Path) -> None:
             os.chmod(dir_path, 0o700)
     except OSError:
         pass
+
+
+def ensure_secure_state_subdir(
+    subdir_name: str,
+    *,
+    state_root: Optional[Path] = None,
+    create: bool = True,
+) -> Path:
+    """Validate and optionally create a 0700 owner-only state subdirectory (no symlinks)."""
+    if not subdir_name or "/" in subdir_name or "\\" in subdir_name or subdir_name in {".", ".."}:
+        raise ValueError(f"Invalid state subdirectory name: {subdir_name!r}")
+    root = state_root if state_root is not None else resolve_state_dir()
+    if root.is_symlink():
+        raise OSError(f"Refusing symlinked harness state root: {root}")
+    if create:
+        _ensure_secure_dir(root)
+    elif root.exists():
+        st_r = os.lstat(root)
+        if stat.S_ISLNK(st_r.st_mode) or not stat.S_ISDIR(st_r.st_mode):
+            raise OSError(f"Harness state root is not a regular directory: {root}")
+        if hasattr(os, "getuid") and st_r.st_uid != os.getuid():
+            raise OSError(f"Harness state root '{root}' is not owned by current user.")
+        if (stat.S_IMODE(st_r.st_mode) & 0o077) != 0:
+            raise OSError(f"Harness state root '{root}' has unsafe permissions ({oct(stat.S_IMODE(st_r.st_mode))}).")
+
+    sub = root / subdir_name
+    if sub.is_symlink():
+        raise OSError(f"Refusing symlinked harness state subdirectory: {sub}")
+    if create:
+        _ensure_secure_dir(sub)
+    elif sub.exists():
+        st_s = os.lstat(sub)
+        if stat.S_ISLNK(st_s.st_mode) or not stat.S_ISDIR(st_s.st_mode):
+            raise OSError(f"Harness state subdirectory is not a regular directory: {sub}")
+        if hasattr(os, "getuid") and st_s.st_uid != os.getuid():
+            raise OSError(f"Harness state subdirectory '{sub}' is not owned by current user.")
+        if (stat.S_IMODE(st_s.st_mode) & 0o077) != 0:
+            raise OSError(f"Harness state subdirectory '{sub}' has unsafe permissions ({oct(stat.S_IMODE(st_s.st_mode))}).")
+    return sub
 
 
 def _open_secure_append(file_path: Path) -> int:

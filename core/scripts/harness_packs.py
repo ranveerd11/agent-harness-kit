@@ -20,7 +20,7 @@ import re
 import stat
 from typing import Any, Optional
 
-HARNESS_SCHEMA_VERSION = "1.1.0"
+HARNESS_SCHEMA_VERSION = "1.2.0"
 
 KNOWN_PACKS = frozenset({"core", "infra", "database", "cloud", "containers", "publish"})
 PACK_ALIASES = {"package-publish": "publish"}

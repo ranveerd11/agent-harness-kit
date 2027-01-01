@@ -89,6 +89,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--dry-run", action="store_true", help="Preview changes without writing files.")
     p_inst.add_argument("--install-mcp", action="store_true", help="Register pinned MCP servers.")
     p_inst.add_argument("--install-context-mode", action="store_true", help="Run context-mode setup where supported.")
+    p_inst.add_argument("--with-sandbox", action="store_true", help="Generate declarative OS sandbox profile and verify backend.")
 
     p_uninst = sub.add_parser("uninstall", help="Remove manifest-managed harness files and hooks.")
     p_uninst.add_argument("--target", default="auto", help="Target name(s), comma-separated, all, or auto.")
@@ -98,6 +99,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--target", default="auto", help="Target name(s), comma-separated, all, or auto.")
     p_ver.add_argument("--skip-live", action="store_true", help="Skip live model/bridge validation.")
     p_ver.add_argument("--skip-tests", action="store_true", help="Skip pytest suite.")
+    p_ver.add_argument("--with-sandbox", action="store_true", help="Run live OS sandbox escape probe.")
 
     p_doc = sub.add_parser("doctor", help="Fast health check of installed targets and guardrails.")
     p_doc.add_argument("--target", default="auto", help="Target name(s), comma-separated, all, or auto.")
@@ -120,6 +122,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("target_path", nargs="?", default=".", help="Path to repository to scan (default: '.').")
     p_scan.add_argument("--format", choices=("text", "json", "sarif"), default="text", help="Output format.")
     p_scan.add_argument("--fail-on", choices=("critical", "high", "medium"), default="medium", help="Minimum severity to fail on.")
+
+    p_sb = sub.add_parser("sandbox", help="Run commands, inspect profiles, or probe OS-level sandboxing.")
+    p_sb.add_argument("sandbox_args", nargs=argparse.REMAINDER, help="Arguments forwarded to harness_sandbox.py.")
 
     return parser
 
@@ -144,6 +149,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             args.append("--install-mcp")
         if ns.install_context_mode:
             args.append("--install-context-mode")
+        if ns.with_sandbox:
+            args.append("--with-sandbox")
         return _run_bash_script(root / "install.sh", args)
 
     if ns.subcommand == "uninstall":
@@ -158,6 +165,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             args.append("--skip-live")
         if ns.skip_tests:
             args.append("--skip-tests")
+        if ns.with_sandbox:
+            args.append("--with-sandbox")
         return _run_bash_script(root / "verify-machine.sh", args)
 
     if ns.subcommand == "doctor":
@@ -189,6 +198,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     if ns.subcommand == "scan":
         args = [ns.target_path, "--format", ns.format, "--fail-on", ns.fail_on]
         return _run_python_script(root / "core" / "scripts" / "harness_scan.py", args)
+
+    if ns.subcommand == "sandbox":
+        return _run_python_script(root / "core" / "scripts" / "harness_sandbox.py", list(ns.sandbox_args))
 
     parser.print_help()
     return 2

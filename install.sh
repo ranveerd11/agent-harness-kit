@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Idempotent, Cross-Platform Multi-Harness Engineering Installer
 # Usage:
-#   ./install.sh --target claude-code|antigravity|codex|opencode|t3code|both|all|auto [--dry-run] [--uninstall] [--install-mcp] [--install-context-mode]
+#   ./install.sh --target claude-code|antigravity|codex|opencode|t3code|grok-build|copilot|both|all|auto [--dry-run] [--uninstall] [--install-mcp] [--install-context-mode] [--with-sandbox]
 
 set -euo pipefail
 
@@ -11,6 +11,7 @@ DRY_RUN=0
 UNINSTALL=0
 INSTALL_MCP=0
 INSTALL_CTX=0
+WITH_SANDBOX=0
 
 # shellcheck source=/dev/null
 source "$REPO_ROOT/versions.lock"
@@ -37,6 +38,7 @@ Options:
   --uninstall             Remove manifest-managed files and managed config blocks for selected targets
   --install-mcp           Register pinned openqodex and rea MCP servers (claude-code, antigravity, codex, opencode)
   --install-context-mode  Run 'context-mode setup --agents claude-code --yes' (claude-code)
+  --with-sandbox          Generate declarative OS sandbox profile and verify backend availability
   -h, --help              Show this help message
 EOF
     exit 2
@@ -63,6 +65,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --install-context-mode)
             INSTALL_CTX=1
+            shift
+            ;;
+        --with-sandbox)
+            WITH_SANDBOX=1
             shift
             ;;
         -h|--help)
@@ -784,3 +790,24 @@ for t in $RESOLVED_TARGETS; do
         fi
     fi
 done
+
+if [[ "$WITH_SANDBOX" -eq 1 ]]; then
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[DRY-RUN] Would generate OS sandbox profile and verify sandbox backend."
+    else
+        python3 - "$REPO_ROOT" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+
+repo = Path(sys.argv[1]).resolve()
+sb_path = repo / "core" / "scripts" / "harness_sandbox.py"
+spec = importlib.util.spec_from_file_location("harness_sandbox_inst", sb_path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+backend, binary = mod.detect_backend(preferred="auto", network="off")
+out = mod.write_default_sandbox_profile(workspace=".")
+print(f"OS Sandbox configured ({backend}: {binary}) -> {out}")
+PY
+    fi
+fi

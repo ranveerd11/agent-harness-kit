@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deterministic Machine Verification & Doctor Script
-# Usage: ./verify-machine.sh --target claude-code|antigravity|codex|opencode|t3code|grok-build|copilot|both|all|auto [--skip-live] [--skip-tests]
+# Usage: ./verify-machine.sh --target claude-code|antigravity|codex|opencode|t3code|grok-build|copilot|both|all|auto [--skip-live] [--skip-tests] [--with-sandbox]
 
 set -euo pipefail
 
@@ -8,6 +8,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET="auto"
 SKIP_LIVE=0
 SKIP_TESTS=0
+WITH_SANDBOX=0
 
 # shellcheck source=/dev/null
 source "$REPO_ROOT/versions.lock"
@@ -27,8 +28,12 @@ while [[ $# -gt 0 ]]; do
             SKIP_TESTS=1
             shift
             ;;
+        --with-sandbox)
+            WITH_SANDBOX=1
+            shift
+            ;;
         -h|--help)
-            echo "Usage: $0 --target claude-code|antigravity|codex|opencode|t3code|grok-build|copilot|both|all|auto [--skip-live] [--skip-tests]" >&2
+            echo "Usage: $0 --target claude-code|antigravity|codex|opencode|t3code|grok-build|copilot|both|all|auto [--skip-live] [--skip-tests] [--with-sandbox]" >&2
             exit 0
             ;;
         *)
@@ -232,5 +237,10 @@ PY
 for t in $TARGETS; do
     verify_single_target "$t"
 done
+
+if [[ "$WITH_SANDBOX" -eq 1 ]]; then
+    echo "=== [Sandbox] Live OS Sandbox Kernel Probe ==="
+    python3 "$REPO_ROOT/core/scripts/harness_sandbox.py" probe
+fi
 
 echo "ALL CHECKS PASSED for target(s): $TARGETS"

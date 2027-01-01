@@ -1,6 +1,6 @@
 # Third-Party Notices & Credits
 
-`agent-harness-kit` is licensed under the MIT License (see [LICENSE](LICENSE)), and integrates with or provides optional adapters/skills for several independent third-party open-source projects. All third-party tools, MCP servers, and skills remain the property of their respective authors and are governed by their own licenses.
+`agent-harness-kit` is licensed under the Apache License, Version 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)), and integrates with or provides optional adapters/skills for several independent third-party open-source projects. All third-party tools, MCP servers, and skills remain the property of their respective authors and are governed by their own licenses.
 
 ## Integrated Third-Party Tools & MCP Servers
 

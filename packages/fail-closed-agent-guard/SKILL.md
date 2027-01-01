@@ -1,5 +1,6 @@
 ---
 name: fail-closed-agent-guard
+license: Apache-2.0
 description: >-
   Install and configure a deterministic, fail-closed PreToolUse security gate,
   Git commit-msg attribution guard, and 4-tier read-only subagent RBAC harness

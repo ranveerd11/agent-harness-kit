@@ -130,4 +130,4 @@ We are executing **Path C: The Vendor-Neutral Outer Harness & Fail-Closed Securi
   - Lightweight working-tree checkpoints & `harness-kit undo`.
   - Team policy bundles (`harness-kit sync`) & CI drift GitHub Action.
   - Public launch of `site/` ("Try to Break Our Guard") + reproducible 50-case adversarial benchmark.
-- **Phase 3 (Months 6+, Optional Open-Core)**: Enterprise control plane (fleet posture dashboard, signed MDM/GitOps policy push, SIEM export, token telemetry, SOC 2 evidence packs) while keeping the core kit MIT open-source forever.
+- **Phase 3 (Months 6+, Optional Open-Core)**: Enterprise control plane (fleet posture dashboard, signed MDM/GitOps policy push, SIEM export, token telemetry, SOC 2 evidence packs) while keeping the core kit Apache-2.0 open-source forever.

@@ -2,7 +2,7 @@ class AgentHarnessKit < Formula
   desc "Cross-platform 4-tier engineering harness and fail-closed safety guardrails for AI coding agents"
   homepage "https://github.com/ranveerd11/agent-harness-kit"
   head "https://github.com/ranveerd11/agent-harness-kit.git", branch: "main"
-  license "MIT"
+  license "Apache-2.0"
 
   depends_on "python@3.13"
 

@@ -7,7 +7,7 @@ name = "agent-harness-kit"
 dynamic = ["version"]
 description = "Reproducible, cross-platform 4-tier engineering harness and fail-closed safety guardrails for AI coding agents."
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
 dependencies = []
 
@@ -45,6 +45,8 @@ include = [
   "/pyproject.toml",
   "/README.md",
   "/LICENSE",
+  "/NOTICE",
+  "/NOTICE.md",
 ]
 exclude = [
   "**/__pycache__",

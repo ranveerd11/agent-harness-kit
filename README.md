@@ -224,4 +224,4 @@ See [NOTICE.md](NOTICE.md) for full third-party attribution, upstream links, and
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

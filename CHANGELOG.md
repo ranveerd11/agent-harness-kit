@@ -28,5 +28,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Open-source governance files (`LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), `pyproject.toml`, `Makefile`, `docs/`, and cross-platform GitHub Actions CI (`ubuntu-latest` + `macos-latest`).
 
 ### Changed
+- Migrated project license from MIT to Apache License, Version 2.0 (`LICENSE`, `NOTICE`, `NOTICE.md`, `pyproject.toml`, Homebrew formula, AAIF skill metadata, docs, and showcase site).
 - Scrubbed all personal contributor metadata, hardcoded local paths, affiliate links, and Unicode em-dashes.
 - Updated `core/harness/models.agy.env` and `core/harness/forbidden_attribution_patterns.txt` to latest defaults.

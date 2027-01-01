@@ -23,7 +23,7 @@ export function App() {
           <div>
             <strong>agent-harness-kit</strong>
             <p style={{ fontSize: 'var(--text-small)', marginTop: 'var(--space-2xs)' }}>
-              MIT License. Zero runtime dependencies (Python 3.9+, Bash).
+              Apache-2.0 License. Zero runtime dependencies (Python 3.9+, Bash).
             </p>
           </div>
           <ul className="site-footer__links">

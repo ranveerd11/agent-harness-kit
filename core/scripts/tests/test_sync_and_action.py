@@ -99,8 +99,8 @@ class TestSyncValidationAndSecurity:
     def test_url_validator_accepts_https_and_ssh(self):
         sync = load_mod("sync_url_ok", SYNC_PATH)
         sync.validate_sync_url("https://github.com/acme/harness-policy.git")
-        sync.validate_sync_url("ssh://git@github.com/acme/harness-policy.git")
-        sync.validate_sync_url("git@github.com:acme/harness-policy.git")
+        sync.validate_sync_url("ssh://git@example.com/acme/harness-policy.git")
+        sync.validate_sync_url("git@example.com:acme/harness-policy.git")
 
     def test_ref_validator_requires_pinned_sha_by_default(self):
         sync = load_mod("sync_ref", SYNC_PATH)

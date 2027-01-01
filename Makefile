@@ -1,4 +1,4 @@
-.PHONY: test lint check verify-all site-dev site-build site-test site-check
+.PHONY: test lint check verify-all benchmark site-dev site-build site-test site-check
 
 PYTHON ?= python3
 
@@ -31,7 +31,10 @@ lint:
 
 check: lint test
 
-verify-all: check site-check
+verify-all: check benchmark site-check
+
+benchmark:
+	$(PYTHON) benchmarks/run_benchmark.py --assert-perfect
 
 site-dev:
 	npm --prefix site run dev

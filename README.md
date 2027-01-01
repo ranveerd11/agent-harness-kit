@@ -1,6 +1,8 @@
 # agent-harness-kit
 
-Reproducible, cross-platform **Asymmetric 4-Tier Engineering Harness** and **fail-closed safety guardrails** for terminal and desktop AI coding agents. Provision any macOS, Linux, or WSL2 machine deterministically from a single zero-dependency repository.
+Reproducible, cross-platform **Asymmetric 4-Tier Engineering Harness**, **OS-level sandbox orchestrator**, and **fail-closed safety guardrails** for terminal and desktop AI coding agents. Provision any macOS, Linux, or WSL2 machine deterministically from a single zero-dependency repository.
+
+![agent-harness-kit terminal workflow demo](docs/assets/demo-terminal.svg)
 
 ## Why agent-harness-kit?
 
@@ -43,6 +45,10 @@ AI coding agents are fast, but unconstrained tool loops can leak secrets, run de
 - **Verifiable Local Audit Receipts (`harness-kit audit`)**: Append-only `0600` SHA-256 hash-chained JSONL log (`~/.local/state/agent-harness-kit/audit.jsonl`) with scrubbed previews, p50/p95 latency summaries, cryptographic `--verify-chain`, and `json`/`csv`/`sarif` exports.
 - **Tier-0 Runaway-Loop Circuit Breaker**: Per-session sliding-window command-thrash (`N=4`) and edit-churn (`M=6`) detector that protects legitimate TDD edit-test cycles and halts stuck loops at 0 tokens with a Tier-3 `--checkpoint rabbit-hole` escalation directive.
 - **Offline Pre-Session Repo Scanner (`harness-kit scan`)**: Fast, zero-dependency static scanner catching rogue repo-local hooks, shadow MCP servers, hidden BiDi/Tag Unicode or HTML-comment prompt injections, and suspicious install scripts before launching an agent in an untrusted repo.
+- **OS-Level Sandbox Integration (`--with-sandbox` / `harness-kit sandbox`)**: Pairs Tier-0 intent hooks with deny-default macOS `sandbox-exec`, minimal Linux `bubblewrap` (`bwrap`), or `@anthropic-ai/sandbox-runtime` (`srt`) profiles, credential env scrubbing, SSH/Docker socket isolation, and live kernel escape probes.
+- **Break-Glass `allow-once` & Working-Tree Rollback (`harness-kit allow-once` / `undo`)**: Nonce-HMAC 6-char short-code approvals (interactive TTY exact-command confirmation, atomic `flock` single-use consumption, compile-time non-overridable denylist) and isolated `0700` shadow-Git working-tree snapshots (`snapshot`, `undo`, `snapshots list|prune`) with secret exclusion and automatic pre-undo backups.
+- **Team Policy Sync & CI Drift Action (`harness-kit sync` / `check-action`)**: Pull pinned-SHA org policy bundles with `https://`/`ssh://` allowlists, data-only validation, `harness-kit scan`, monotonic merge, and automatic rollback, plus a reusable composite GitHub Action (`check-action/action.yml`).
+- **50-Case Adversarial Benchmark (`make benchmark`)**: Reproducible benchmark comparing prompt-only, naive regex, fail-open guards, and `agent-harness-kit` (`50/50`, `47/47` attacks blocked, `0/3` false positives), paired with the live static lab at [ranveerd11.github.io/agent-harness-kit](https://ranveerd11.github.io/agent-harness-kit/).
 - **Harness self-tampering**: Blocks agent edits, mutating shell commands, and redirections targeting guard scripts, sibling modules, patterns, policy files, local audit/session state, manifests, plugins, or hook configs across all 7 harness roots and repo `.github/hooks/agent-harness-guard.json`.
 - **Read-only subagent RBAC**: Child scouts and advisors run with `HFY_TIER_DEPTH=1` and `HFY_TIER_ROLE=scout|advisor`, mechanically denying non-read-only tools and preventing recursive dispatch loops.
 - **Clean commit & PR hygiene**: Blocks forbidden tool attribution in `git commit`, `gh pr/issue`, and repo-local Git `commit-msg` hooks.
@@ -78,6 +84,10 @@ harness-kit install --target auto
 harness-kit init-repo --target universal .
 harness-kit scan . --format sarif
 harness-kit audit --since 7d --format table
+harness-kit sandbox probe
+harness-kit snapshot --label pre-refactor && harness-kit undo last --dry-run
+harness-kit sync --from https://github.com/my-org/harness-policies.git --ref <40-char-sha>
+make benchmark
 
 # Or via Homebrew (from HEAD):
 brew install --HEAD packaging/homebrew/agent-harness-kit.rb

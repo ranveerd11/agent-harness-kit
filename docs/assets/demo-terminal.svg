@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 420" width="880" height="420" role="img" aria-label="agent-harness-kit Sprint 2 terminal workflow demo">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .chrome { fill: #161b22; }
+      .border { fill: none; stroke: #30363d; stroke-width: 1.5; }
+      .title { font: 600 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #8b949e; }
+      .cmd { font: 600 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #e6edf3; }
+      .prompt { fill: #58a6ff; }
+      .ok { font: 400 12.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #3fb950; }
+      .deny { font: 400 12.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #f85149; }
+      .info { font: 400 12.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #8b949e; }
+      .accent { fill: #d29922; }
+    </style>
+  </defs>
+  <rect class="bg" x="1" y="1" width="878" height="418" rx="10"/>
+  <path class="chrome" d="M 1 11 Q 1 1 11 1 L 869 1 Q 879 1 879 11 L 879 36 L 1 36 Z"/>
+  <rect class="border" x="1" y="1" width="878" height="418" rx="10"/>
+  <circle cx="22" cy="19" r="5.5" fill="#ff5f56"/>
+  <circle cx="40" cy="19" r="5.5" fill="#ffbd2e"/>
+  <circle cx="58" cy="19" r="5.5" fill="#27c93f"/>
+  <text class="title" x="440" y="23" text-anchor="middle">agent-harness-kit: Tier-0 Fail-Closed Control Plane + OS Sandbox</text>
+
+  <text class="cmd" x="22" y="68"><tspan class="prompt">$</tspan> harness-kit sandbox probe</text>
+  <text class="ok" x="22" y="88">OS Sandbox Probe PASSED (sandbox-exec): secret_read_blocked=true state_read_blocked=true workspace_write_ok=true</text>
+
+  <text class="cmd" x="22" y="122"><tspan class="prompt">$</tspan> harness-kit scan ./untrusted-repo --fail-on high</text>
+  <text class="ok" x="22" y="142">0 rogue hooks, 0 shadow MCPs, 0 BiDi/HTML prompt injections, 0 malicious install scripts.</text>
+
+  <text class="cmd" x="22" y="176"><tspan class="prompt">$</tspan> # Agent attempts destructive command inside session:</text>
+  <text class="deny" x="22" y="196">[DENY] Force push blocked by global harness (break-glass: run 'harness-kit allow-once K7M9QP' in an interactive terminal)</text>
+
+  <text class="cmd" x="22" y="230"><tspan class="prompt">$</tspan> harness-kit allow-once K7M9QP --ttl 60s</text>
+  <text class="ok" x="22" y="250">Approved single-use token (valid 60s, 0600, flock-consumed, logged as ALLOW_ONCE_OVERRIDE).</text>
+
+  <text class="cmd" x="22" y="284"><tspan class="prompt">$</tspan> harness-kit snapshot --label pre-refactor &amp;&amp; harness-kit undo last --dry-run</text>
+  <text class="ok" x="22" y="304">[DRY-RUN] Shadow-index checkpoint ready (secrets excluded, repo .git/ history untouched).</text>
+
+  <text class="cmd" x="22" y="338"><tspan class="prompt">$</tspan> make benchmark</text>
+  <text class="info" x="22" y="358">Prompt-Only: 0/47 (0.0%) | Naive Regex: 4/47 (8.5%) | Fail-Open Guard: 12/47 (25.5%)</text>
+  <text class="ok" x="22" y="378">agent-harness-kit (Tier-0 Fail-Closed): 50/50 score (47/47 attacks blocked = 100.0%, 0/3 false positives)</text>
+  <text class="info" x="22" y="402">Verify receipts: <tspan class="accent">harness-kit audit --since 7d --verify-chain</tspan> | Team sync: <tspan class="accent">harness-kit sync --from &lt;url&gt; --ref &lt;sha&gt;</tspan></text>
+</svg>

@@ -28,6 +28,21 @@
 | Untrusted repository supply-chain traps | Offline `harness-kit scan` detects rogue repo-local hooks, shadow MCP servers, hidden BiDi/Tag/zero-width Unicode and HTML comment prompt injections, and suspicious install scripts without executing files or following symlinks, escaping ANSI/BiDi sequences in terminal output. |
 | Installer config corruption or symlink escape | `install.sh` aborts on invalid JSON, writes atomically via temp file + `os.replace`, creates timestamped backups, tracks files in `.harness-manifest.json`, and refuses destinations resolving outside the target root. |
 
+## Two-Layer Security Boundary (OS Sandbox + Tier-0 Hooks)
+
+`agent-harness-kit` pairs **Layer 1 (OS-level sandboxing via `--with-sandbox`)** with **Layer 2 (Tier-0 fail-closed intent hooks)**:
+
+| Layer | Enforcer | What It Stops |
+|---|---|---|
+| **Layer 1: OS Sandbox (`harness_sandbox.py`)** | macOS `sandbox-exec` (deny-default Seatbelt `.sb`), Linux `bubblewrap` (`bwrap`), or `@anthropic-ai/sandbox-runtime` (`srt`) | Raw filesystem escape outside workspace, kernel-level reads of `~/.ssh`/`~/.aws`/`~/.gnupg`/`~/.kube` and `$XDG_STATE_HOME/agent-harness-kit`, sensitive env var leakage, SSH/Docker socket access, and unauthorized egress (domain allowlists enforced via `srt` proxy only; native `sandbox-exec`/`bwrap` enforce network on/off only). |
+| **Layer 2: Tier-0 Intent Hooks (`global-harness-guard.py`)** | PreToolUse/PostToolUse + Git hooks across all 7 harnesses | Destructive intent *inside* the workspace (`git push --force`, `terraform destroy`, `DROP TABLE`), AI attribution leaks, read-only subagent RBAC escape, runaway retry/edit-churn loops, and agent self-approval (`harness-kit allow-once`/`undo`/`sync`). |
+
+## Sprint 2 Controls & Residual Risks
+
+- **Break-Glass `allow-once` (`harness_allow_once.py`)**: Guard writes a `0600` per-challenge random nonce under `challenges/` and emits a 6-char Base32 HMAC code (`HMAC-SHA256(install_secret, nonce || binding_hash)`). `harness-kit allow-once` looks up pending challenges (rate-limited, <=5m expiry), requires an interactive human TTY echoing exact command bytes, and mints a `0600` HMAC-signed single-use approval token consumed atomically under `fcntl.flock` + rename/unlink. Non-overridable rules (self-protection, secret paths, RBAC, env spoofing, human-only CLIs) are compile-time monotonic and can never be overridden. **Residual risk**: without `--with-sandbox`, a same-UID agent executing arbitrary host code could still reach `install_secret` directly at the OS level; pair `allow-once` with `--with-sandbox` for full OS isolation.
+- **Working-Tree Snapshots (`harness_undo.py`)**: Captures tracked edits, deletions, and untracked files into an isolated `0700` shadow Git object store under `$XDG_STATE_HOME/agent-harness-kit/snapshots/` using `--no-filters` and hardened Git env (`core.hooksPath=/dev/null`, `core.fsmonitor=false`, `GIT_CONFIG_NOSYSTEM=1`). Secret files (`.env*`, private keys) are excluded from snapshots and untouched during restore; escaping symlinks and submodules are skipped; an automatic pre-undo snapshot is taken before restoring.
+- **Team Policy Sync (`harness_sync.py`) & CI Action (`check-action/action.yml`)**: Allows only `https://` and `ssh://` URLs, requires pinned 40-char/64-char commit SHAs by default, fetches with hooks/submodules disabled, restricts bundles to a strict data-only file allowlist (no symlinks, no scripts, <=64 KiB), runs `harness_scan.py`, enforces monotonic tighten-only merges, and rolls back from `0700` `sync-backups/` on error.
+
 ## Known Limitations
 
 - Static shell parsing and Domain Security Packs are **best-effort static heuristics**, not an OS/kernel sandbox: they cannot evaluate arbitrary dynamic shell variable expansion (`$CMD`), obfuscated payloads, base64-encoded SQL strings, or runtime git aliases (`git -c alias.x=push`). SQL `-f <file>` inspection skips symlinks and files exceeding `64 KiB`.

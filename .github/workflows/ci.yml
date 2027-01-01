@@ -50,6 +50,11 @@ jobs:
       - name: Run full pytest suite
         run: python3 -m pytest -v core/scripts/tests
 
+      - name: Run 50-case adversarial benchmark and golden fixture parity check
+        run: |
+          python3 benchmarks/run_benchmark.py --assert-perfect
+          python3 site/scripts/generate-golden.py --check
+
       - name: Isolated HOME install, verify-machine, and uninstall smoke test
         run: |
           TMP_HOME="$(mktemp -d)"

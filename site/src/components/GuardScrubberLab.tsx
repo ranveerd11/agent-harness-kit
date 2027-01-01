@@ -279,6 +279,31 @@ export function GuardScrubberLab() {
 
                 <span className="field-label">Exact wire JSON emitted to harness</span>
                 <pre className="code-block">{JSON.stringify(guardResult.wire, null, 2)}</pre>
+
+                <div className="notice-bar" role="region" aria-label="Try to break our guard challenge" style={{ marginTop: 'var(--space-md)' }}>
+                  <ShieldAlert size={16} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>
+                    <strong>Try to Break Our Guard:</strong> Test parser evasions, nested subshells, or pipe-to-shell
+                    payloads right here in-browser (static simulation, no server execution). Found a bypass against the
+                    50-case adversarial benchmark?{' '}
+                    <a
+                      href="https://github.com/ranveerd11/agent-harness-kit/security/advisories/new"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Report via GitHub Security Advisory
+                    </a>{' '}
+                    or{' '}
+                    <a
+                      href="https://github.com/ranveerd11/agent-harness-kit/issues/new?template=bug_report.md"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      open a bug report
+                    </a>
+                    .
+                  </span>
+                </div>
               </div>
             </div>
           ) : (

@@ -23,8 +23,8 @@ export const PINNED_VERSIONS = {
 export const REPO_STATS = {
   "skillCount": 20,
   "ruleCount": 2,
-  "testSuites": 18,
-  "testCases": 140,
+  "testSuites": 21,
+  "testCases": 152,
   "attributionPatternCount": 12,
   "scrubberPatternCount": 21,
   "targetCount": 7

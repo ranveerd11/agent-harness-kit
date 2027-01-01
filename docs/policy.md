@@ -94,4 +94,33 @@ allow_safe_exceptions:
 
 ## Manual Recovery
 
+## Sprint 2 Policy Sections (Schema 1.2.0)
+
+Policies (`version: 1`) optionally accept four Sprint 2 top-level sections, all governed by strict monotonicity (repo-local `.harness-policy.*` files can only tighten, never weaken):
+
+```yaml
+version: 1
+sandbox:
+  required: false        # repo-local may tighten false -> true; cannot set false
+  backend: auto          # auto | srt | sandbox-exec | bwrap
+  network: off           # off | allowlist | on (repo-local cannot widen)
+  allowed_domains:
+    - github.com
+    - pypi.org
+allow_once:
+  enabled: true          # repo-local may disable (false), cannot re-enable if global is false
+  max_ttl_seconds: 120   # 10..300 (repo-local takes min, cannot raise)
+  challenge_ttl_seconds: 300
+undo:
+  auto_snapshot: false   # off by default to preserve <50ms hot-path SLO
+  max_snapshots: 20      # 1..100
+  max_age_days: 7        # 1..30
+sync:
+  require_sha: true      # repo-local cannot set false
+  allowed_urls:
+    - https://github.com/my-org/harness-policies.git
+```
+
+## Recovery
+
 If a typo in your policy file causes the guard to fail closed, edit or remove the policy file directly from your own terminal outside the agent session (e.g., `$EDITOR ~/.config/agent-harness-kit/policy.yaml`).

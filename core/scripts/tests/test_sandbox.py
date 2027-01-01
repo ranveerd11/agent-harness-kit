@@ -104,6 +104,8 @@ class TestSandboxProfilesAndEnvScrubbing:
         deny_read = cfg["filesystem"]["denyRead"]
         assert any(".ssh" in p for p in deny_read)
         assert any("agent-harness-kit" in p for p in deny_read)
+        assert any("docker.sock" in p for p in deny_read)
+        assert any("docker.sock" in p for p in cfg["filesystem"]["denyWrite"])
 
     def test_network_allowlist_fails_closed_on_backends_without_proxy(self, sb_env):
         sb = load_sandbox()

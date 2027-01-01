@@ -240,8 +240,8 @@ def _record_allow_once_audit(
             exempted_by=exempted_by,
             audit_file=audit_file,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        sys.stderr.write(f"Warning: allow-once audit logging unavailable: {exc}\n")
 
 
 def _prune_expired(dir_path: Path, now_ts: float) -> None:

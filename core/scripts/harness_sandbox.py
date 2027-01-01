@@ -138,8 +138,8 @@ def _record_sandbox_audit(*, decision: str, rule_id: str, raw_command: str, work
             rule_id=rule_id,
             latency_ms=0.0,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        sys.stderr.write(f"Warning: sandbox audit logging unavailable: {exc}\n")
 
 
 def _escape_sb(path_str: str) -> str:
@@ -398,6 +398,7 @@ def build_bwrap_argv(
 def render_srt_config(profile: SandboxProfile) -> dict[str, Any]:
     """Render @anthropic-ai/sandbox-runtime (srt) JSON configuration."""
     allowed_domains = list(profile.allowed_domains) if profile.network == "allowlist" else (["*"] if profile.network == "on" else [])
+    denied_all = list(dict.fromkeys([*profile.denied_paths, *profile.blocked_sockets]))
     return {
         "network": {
             "allowedDomains": allowed_domains,
@@ -405,9 +406,9 @@ def render_srt_config(profile: SandboxProfile) -> dict[str, Any]:
             "allowLocalBinding": False,
         },
         "filesystem": {
-            "denyRead": list(profile.denied_paths),
+            "denyRead": denied_all,
             "allowWrite": [profile.workspace_root, profile.tmpdir],
-            "denyWrite": list(profile.denied_paths),
+            "denyWrite": denied_all,
         },
     }
 

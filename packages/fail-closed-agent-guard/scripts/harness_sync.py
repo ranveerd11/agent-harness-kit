@@ -231,26 +231,29 @@ def _merge_policy_dicts_monotonically(existing: dict[str, Any], incoming: dict[s
     if existing.get("allow_safe_exceptions"):
         merged["allow_safe_exceptions"] = existing["allow_safe_exceptions"]
 
-    # Audit: cannot disable/weaken any True field
+    # Audit: check against effective defaults (enabled=True, hash_chain=True, required=False)
     ex_aud = existing.get("audit") or {}
     in_aud = incoming.get("audit") or {}
     out_aud: dict[str, Any] = dict(ex_aud)
-    for k in ("enabled", "hash_chain", "required"):
+    audit_defaults = {"enabled": True, "hash_chain": True, "required": False}
+    for k, default_val in audit_defaults.items():
         if k in in_aud:
-            if ex_aud.get(k) is True and in_aud[k] is False:
+            eff_existing = bool(ex_aud.get(k, default_val))
+            if eff_existing is True and in_aud[k] is False:
                 raise SyncError(f"Monotonicity violation: synced bundle cannot weaken audit.{k} from True to False.")
-            out_aud[k] = bool(ex_aud.get(k) or in_aud[k]) if k in ex_aud else bool(in_aud[k])
+            out_aud[k] = bool(eff_existing or in_aud[k])
     if out_aud:
         merged["audit"] = out_aud
 
-    # Circuit breaker: cannot disable or downgrade enforce -> advisory
+    # Circuit breaker: check against effective default (enabled=True)
     ex_cb = existing.get("circuit_breaker") or {}
     in_cb = incoming.get("circuit_breaker") or {}
     out_cb: dict[str, Any] = dict(ex_cb)
     if "enabled" in in_cb:
-        if ex_cb.get("enabled") is True and in_cb["enabled"] is False:
+        eff_cb_enabled = bool(ex_cb.get("enabled", True))
+        if eff_cb_enabled is True and in_cb["enabled"] is False:
             raise SyncError("Monotonicity violation: synced bundle cannot disable circuit_breaker.")
-        out_cb["enabled"] = bool(ex_cb.get("enabled", True) and in_cb["enabled"]) if in_cb["enabled"] is False else True
+        out_cb["enabled"] = bool(eff_cb_enabled or in_cb["enabled"])
     if "mode" in in_cb:
         if ex_cb.get("mode") == "enforce" and in_cb["mode"] == "advisory":
             raise SyncError("Monotonicity violation: synced bundle cannot downgrade circuit_breaker.mode.")
@@ -263,7 +266,7 @@ def _merge_policy_dicts_monotonically(existing: dict[str, Any], incoming: dict[s
     if out_cb:
         merged["circuit_breaker"] = out_cb
 
-    # Sandbox: cannot disable required or widen network
+    # Sandbox: check against effective default (network='off', required=False)
     net_rank = {"off": 0, "allowlist": 1, "on": 2}
     ex_sb = existing.get("sandbox") or {}
     in_sb = incoming.get("sandbox") or {}
@@ -273,13 +276,19 @@ def _merge_policy_dicts_monotonically(existing: dict[str, Any], incoming: dict[s
             raise SyncError("Monotonicity violation: synced bundle cannot set sandbox.required=False.")
         out_sb["required"] = bool(ex_sb.get("required") or in_sb["required"])
     if "network" in in_sb:
-        if "network" in ex_sb and net_rank[in_sb["network"]] > net_rank[ex_sb["network"]]:
-            raise SyncError("Monotonicity violation: synced bundle cannot widen sandbox.network.")
-        out_sb["network"] = in_sb["network"] if ("network" not in ex_sb or net_rank[in_sb["network"]] <= net_rank[ex_sb["network"]]) else ex_sb["network"]
+        eff_net = str(ex_sb.get("network", "off"))
+        if net_rank[in_sb["network"]] > net_rank[eff_net]:
+            raise SyncError(
+                f"Monotonicity violation: synced bundle cannot widen sandbox.network from '{eff_net}' to '{in_sb['network']}'."
+            )
+        out_sb["network"] = in_sb["network"]
     if "backend" in in_sb and "backend" not in ex_sb:
         out_sb["backend"] = in_sb["backend"]
     if "allowed_domains" in in_sb:
         if "allowed_domains" in ex_sb:
+            extra_d = set(in_sb["allowed_domains"]) - set(ex_sb["allowed_domains"])
+            if extra_d:
+                raise SyncError(f"Monotonicity violation: synced bundle cannot widen sandbox.allowed_domains ({sorted(extra_d)}).")
             out_sb["allowed_domains"] = [d for d in ex_sb["allowed_domains"] if d in set(in_sb["allowed_domains"])]
         else:
             out_sb["allowed_domains"] = list(in_sb["allowed_domains"])
@@ -302,19 +311,39 @@ def _merge_policy_dicts_monotonically(existing: dict[str, Any], incoming: dict[s
     if out_ao:
         merged["allow_once"] = out_ao
 
-    # Undo & Sync sections
-    for sec in ("undo", "sync"):
-        ex_x = existing.get(sec) or {}
-        in_x = incoming.get(sec) or {}
-        out_x = dict(ex_x)
-        for k, v in in_x.items():
-            if sec == "sync" and k == "require_sha" and ex_x.get(k) is True and v is False:
-                raise SyncError("Monotonicity violation: synced bundle cannot set sync.require_sha=False.")
-            if sec == "undo" and k == "auto_snapshot" and ex_x.get(k) is True and v is False:
-                raise SyncError("Monotonicity violation: synced bundle cannot set undo.auto_snapshot=False.")
-            out_x[k] = v
-        if out_x:
-            merged[sec] = out_x
+    # Undo section: tighten bounds with min(), never disable auto_snapshot
+    ex_undo = existing.get("undo") or {}
+    in_undo = incoming.get("undo") or {}
+    out_undo: dict[str, Any] = dict(ex_undo)
+    if "auto_snapshot" in in_undo:
+        if ex_undo.get("auto_snapshot") is True and in_undo["auto_snapshot"] is False:
+            raise SyncError("Monotonicity violation: synced bundle cannot set undo.auto_snapshot=False.")
+        out_undo["auto_snapshot"] = bool(ex_undo.get("auto_snapshot") or in_undo["auto_snapshot"])
+    for k in ("max_snapshots", "max_age_days", "max_bytes"):
+        if k in in_undo:
+            out_undo[k] = min(ex_undo[k], in_undo[k]) if k in ex_undo else in_undo[k]
+    if out_undo:
+        merged["undo"] = out_undo
+
+    # Sync section: require_sha defaults to True; allowed_urls cannot widen
+    ex_sync = existing.get("sync") or {}
+    in_sync = incoming.get("sync") or {}
+    out_sync: dict[str, Any] = dict(ex_sync)
+    if "require_sha" in in_sync:
+        eff_req_sha = bool(ex_sync.get("require_sha", True))
+        if eff_req_sha is True and in_sync["require_sha"] is False:
+            raise SyncError("Monotonicity violation: synced bundle cannot set sync.require_sha=False.")
+        out_sync["require_sha"] = bool(eff_req_sha or in_sync["require_sha"])
+    if "allowed_urls" in in_sync:
+        if "allowed_urls" in ex_sync:
+            extra_u = set(in_sync["allowed_urls"]) - set(ex_sync["allowed_urls"])
+            if extra_u:
+                raise SyncError("Monotonicity violation: synced bundle cannot widen sync.allowed_urls.")
+            out_sync["allowed_urls"] = [u for u in ex_sync["allowed_urls"] if u in set(in_sync["allowed_urls"])]
+        else:
+            out_sync["allowed_urls"] = list(in_sync["allowed_urls"])
+    if out_sync:
+        merged["sync"] = out_sync
 
     return merged
 
@@ -336,8 +365,8 @@ def _record_sync_audit(*, decision: str, rule_id: str, url: str, sha: str, state
             latency_ms=0.0,
             audit_file=audit_file,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        sys.stderr.write(f"Warning: sync audit logging unavailable: {exc}\n")
 
 
 def sync_bundle(
@@ -438,16 +467,24 @@ def sync_bundle(
                         shutil.copy2(item, bak_dir / item.name)
                         backed_up.append(item.name)
 
+                created_paths: list[Path] = []
+                backed_up_set = set(backed_up)
                 try:
                     # Remove old non-json policy formats so only canonical merged policy.json exists
                     for old_p in existing_pol_files:
                         if old_p.name != "policy.json":
                             old_p.unlink()
-                    (cfg_dir / "policy.json").write_text(json.dumps(merged_policy, indent=2) + "\n", encoding="utf-8")
+                    pol_dst = cfg_dir / "policy.json"
+                    pol_dst.write_text(json.dumps(merged_policy, indent=2) + "\n", encoding="utf-8")
+                    created_paths.append(pol_dst)
                     if "AGENTS.md" in found:
-                        (cfg_dir / "org-AGENTS.md").write_text(found["AGENTS.md"].read_text(encoding="utf-8"), encoding="utf-8")
+                        ag_dst = cfg_dir / "org-AGENTS.md"
+                        ag_dst.write_text(found["AGENTS.md"].read_text(encoding="utf-8"), encoding="utf-8")
+                        created_paths.append(ag_dst)
                     if mcp_pins_data is not None:
-                        (cfg_dir / "mcp-pins.json").write_text(json.dumps(mcp_pins_data, indent=2) + "\n", encoding="utf-8")
+                        mcp_dst = cfg_dir / "mcp-pins.json"
+                        mcp_dst.write_text(json.dumps(mcp_pins_data, indent=2) + "\n", encoding="utf-8")
+                        created_paths.append(mcp_dst)
                     sync_state = {
                         "schema_version": HARNESS_SCHEMA_VERSION,
                         "source_url": url,
@@ -456,9 +493,14 @@ def sync_bundle(
                         "synced_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                         "backup_dir": str(bak_dir),
                     }
-                    (cfg_dir / "sync-state.json").write_text(json.dumps(sync_state, indent=2) + "\n", encoding="utf-8")
+                    st_dst = cfg_dir / "sync-state.json"
+                    st_dst.write_text(json.dumps(sync_state, indent=2) + "\n", encoding="utf-8")
+                    created_paths.append(st_dst)
                 except Exception as exc:
-                    # Rollback from backup on any mid-apply error
+                    # Remove newly created files not in backup, then restore backup cleanly
+                    for cp in created_paths:
+                        if cp.name not in backed_up_set:
+                            cp.unlink(missing_ok=True)
                     for name in backed_up:
                         shutil.copy2(bak_dir / name, cfg_dir / name)
                     raise SyncError(f"Mid-apply failure (rolled back cleanly): {exc}") from exc

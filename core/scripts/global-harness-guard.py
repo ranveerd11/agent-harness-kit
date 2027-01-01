@@ -2366,11 +2366,27 @@ def check_human_only_cli_segment(argv: list[str]) -> str | None:
     if binary in {"harness-kit", "agent-harness-kit"}:
         rest = argv[1:]
     elif binary.startswith("python"):
+        py_value_flags = {"-W", "-X", "-Q", "--check-hash-based-pycs"}
         idx = 1
         while idx < len(argv):
             tok = argv[idx]
-            if tok == "-m" and idx + 1 < len(argv) and argv[idx + 1] in {"harness_kit.cli", "harness_kit"}:
-                rest = argv[idx + 2 :]
+            if tok == "--":
+                idx += 1
+                if idx < len(argv):
+                    script_name = Path(argv[idx]).name
+                    if script_name == "harness_allow_once.py":
+                        return "[core.allow_once.self-approve] Agent invocation of harness_allow_once.py is unconditionally blocked."
+                    if script_name in HUMAN_ONLY_SIBLING_SCRIPTS:
+                        return f"[core.human_only.script] Agent invocation of '{script_name}' is unconditionally blocked."
+                break
+            if tok == "-c":
+                break
+            if tok in py_value_flags:
+                idx += 2
+                continue
+            if tok == "-m" and idx + 1 < len(argv):
+                if argv[idx + 1] in {"harness_kit.cli", "harness_kit"}:
+                    rest = argv[idx + 2 :]
                 break
             if not tok.startswith("-"):
                 script_name = Path(tok).name

@@ -204,7 +204,18 @@ class TestSyncApplyMonotonicityAndRollback:
         with pytest.raises(sync.SyncError, match="(?i)monotonicity"):
             sync.sync_bundle(url=str(r3), ref=sha3, _allow_local_for_test=True)
 
-        # 4. Bundle with hidden BiDi prompt injection in AGENTS.md caught by harness_scan
+        # 4. Bundle trying to weaken omitted effective defaults (circuit_breaker.enabled=True, sandbox.network='off', sync.require_sha=True)
+        for bad_pol in (
+            {"version": 1, "circuit_breaker": {"enabled": False}},
+            {"version": 1, "sandbox": {"network": "on"}},
+            {"version": 1, "sync": {"require_sha": False}},
+        ):
+            r_def = sync_env["tmp"] / f"bad-def-{abs(hash(json.dumps(bad_pol)))}"
+            sha_def = _make_git_bundle_repo(r_def, {"policy.json": json.dumps(bad_pol)})
+            with pytest.raises(sync.SyncError, match="(?i)monotonicity"):
+                sync.sync_bundle(url=str(r_def), ref=sha_def, _allow_local_for_test=True)
+
+        # 5. Bundle with hidden BiDi prompt injection in AGENTS.md caught by harness_scan
         r4 = sync_env["tmp"] / "bad-bidi"
         sha4 = _make_git_bundle_repo(
             r4,

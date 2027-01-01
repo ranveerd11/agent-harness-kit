@@ -14,8 +14,9 @@
 __pycache__/
 *.py[cod]
 
-# Local workspace / packaging caches
-packages/
+# Local workspace / packaging caches (keep canonical AAIF package tracked)
+packages/*
+!packages/fail-closed-agent-guard/
 .openqodex/
 
 # Showcase website build artifacts

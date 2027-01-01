@@ -1,0 +1,47 @@
+{
+  "global-harness-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -f \"$HOME/.gemini/config/scripts/global-harness-guard.py\" ]; then out=$(python3 \"$HOME/.gemini/config/scripts/global-harness-guard.py\" 2>/dev/null) && [ -n \"$out\" ] && printf '%s\\n' \"$out\" || printf '{\"decision\":\"deny\",\"reason\":\"global-harness-guard execution failed\"}\\n'; else printf '{\"decision\":\"deny\",\"reason\":\"global-harness-guard.py missing; failing closed\"}\\n'; fi",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "openqodex-push-gate": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.gemini/config/scripts/openqodex-push-gate.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "post-tool-secret-scrubber": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "run_command|call_mcp_tool|mcp_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -f \"$HOME/.gemini/config/scripts/post-tool-secret-scrubber.py\" ]; then out=$(python3 \"$HOME/.gemini/config/scripts/post-tool-secret-scrubber.py\" --protocol agy 2>/dev/null) && [ -n \"$out\" ] && printf '%s\\n' \"$out\" || printf '{}\\n'; else printf '{}\\n'; fi",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

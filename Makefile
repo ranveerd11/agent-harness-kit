@@ -31,6 +31,8 @@ lint:
 
 check: lint test
 
+verify-all: check site-check
+
 site-dev:
 	npm --prefix site run dev
 

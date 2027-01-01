@@ -5,13 +5,14 @@
   "type": "module",
   "scripts": {
     "extract": "node scripts/extract-data.mjs",
+    "golden": "python3 scripts/generate-golden.py --check",
     "hygiene": "node scripts/check-hygiene.mjs",
     "dev": "npm run extract && vite",
     "build": "npm run extract && tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "npm run extract && vitest run",
     "test:coverage": "npm run extract && vitest run --coverage",
-    "check": "npm run extract && npm run hygiene && tsc --noEmit && vitest run --coverage && vite build"
+    "check": "npm run extract && npm run golden && npm run hygiene && tsc --noEmit && vitest run --coverage && vite build"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

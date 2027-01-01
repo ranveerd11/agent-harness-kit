@@ -145,6 +145,12 @@ class TestAAIFSkillAndPackagingParity:
     def test_aaif_package_has_zero_drift_from_canonical_sources(self):
         pairs = [
             (REPO_ROOT / "core/scripts/global-harness-guard.py", AAIF_DIR / "scripts/global-harness-guard.py"),
+            (REPO_ROOT / "core/scripts/harness_packs.py", AAIF_DIR / "scripts/harness_packs.py"),
+            (REPO_ROOT / "core/scripts/harness_audit.py", AAIF_DIR / "scripts/harness_audit.py"),
+            (REPO_ROOT / "core/scripts/harness_loop_breaker.py", AAIF_DIR / "scripts/harness_loop_breaker.py"),
+            (REPO_ROOT / "core/scripts/harness_scan.py", AAIF_DIR / "scripts/harness_scan.py"),
+            (REPO_ROOT / "core/scripts/openqodex-push-gate.py", AAIF_DIR / "scripts/openqodex-push-gate.py"),
+            (REPO_ROOT / "core/scripts/post-tool-secret-scrubber.py", AAIF_DIR / "scripts/post-tool-secret-scrubber.py"),
             (REPO_ROOT / "core/templates/setup-project.sh", AAIF_DIR / "scripts/setup-project.sh"),
             (REPO_ROOT / "targets/claude-code/tier-dispatch.sh", AAIF_DIR / "scripts/tier-dispatch-claude.sh"),
             (REPO_ROOT / "targets/antigravity/hooks.json", AAIF_DIR / "references/antigravity-hooks.json"),
@@ -158,6 +164,16 @@ class TestAAIFSkillAndPackagingParity:
 
         assert not (REPO_ROOT / "packages" / ".DS_Store").exists()
         assert not (AAIF_DIR / ".DS_Store").exists()
+
+        # Verify the AAIF package is not hidden by .gitignore when inside a git checkout
+        if (REPO_ROOT / ".git").exists():
+            chk = subprocess.run(
+                ["git", "check-ignore", "packages/fail-closed-agent-guard/SKILL.md"],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+            )
+            assert chk.returncode != 0, "packages/fail-closed-agent-guard/ must not be gitignored"
 
     def test_homebrew_formula_and_readme_docs_hygiene(self):
         formula = REPO_ROOT / "packaging" / "homebrew" / "agent-harness-kit.rb"

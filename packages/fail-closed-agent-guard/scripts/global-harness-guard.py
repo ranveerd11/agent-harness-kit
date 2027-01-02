@@ -2432,11 +2432,11 @@ def _extract_protected_cli_rest_from_runner(
             "--python", "-p", "--index-url", "--extra-index-url",
         }
     elif binary == "pipx":
-        tokens = _skip_leading_flags(tokens, {"--global"})
+        tokens = _skip_leading_flags(tokens, set())
         if not tokens or tokens[0] != "run":
             return None, [], []
         tokens = tokens[1:]
-        value_flags = {"--spec", "--python", "--index-url", "--pip-args", "--path"}
+        value_flags = {"--spec", "--python", "--index-url", "--pip-args"}
     elif binary in {"npx", "bunx"}:
         value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig"}
     elif binary == "npm":

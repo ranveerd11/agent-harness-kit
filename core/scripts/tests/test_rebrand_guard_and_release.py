@@ -144,6 +144,8 @@ class TestGuardBypassMatrixAndSelfProtection:
             "uv run sh -c 'shearpin allow-once ABC123'",
             "pipx run shearpin allow-once ABC123",
             "pipx -q run shearpin allow-once ABC123",
+            "pipx --global run shearpin allow-once ABC123",
+            "pipx run --path shearpin allow-once ABC123",
             "pipx run 'shearpin<9' allow-once ABC123",
             "pipx run --spec shearpin==0.3.0 shearpin undo last",
             "npx shearpin allow-once ABC123",

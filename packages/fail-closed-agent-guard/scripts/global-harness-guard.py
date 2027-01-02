@@ -2452,34 +2452,36 @@ def _extract_protected_cli_rest_from_runner(
         tokens = tokens[1:]
         value_flags = {"-p", "--package", "--shell-mode"}
     elif binary in {"node", "bun", "deno"}:
-        if binary in {"bun", "deno"}:
+        if binary == "bun":
+            stripped = _skip_leading_flags(tokens, {"--cwd", "--config", "-c", "--env-file"})
+            if stripped and stripped[0] == "x":
+                tokens = stripped[1:]
+                value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig"}
+            elif stripped and stripped[0] == "run":
+                tokens = stripped[1:]
+                value_flags = set()
+            else:
+                value_flags = set()
+        elif binary == "deno":
             stripped = _skip_leading_flags(tokens, {"--cwd", "--config", "-c", "--env-file"})
             if stripped and stripped[0] == "run":
                 tokens = stripped[1:]
-        idx = 0
-        node_val_flags = {
-            "-r", "--require", "--import", "--loader", "--conditions",
-            "--env-file", "-C", "--cwd", "--config", "-c", "--import-map", "--allow-read",
-        }
-        while idx < len(tokens):
-            t = tokens[idx]
-            if t == "--":
-                idx += 1
-                break
-            if t in {"-e", "--eval", "-p", "--print"}:
+            value_flags = set()
+        else:
+            value_flags = set()
+
+        # Defense-in-depth scan for any script/package token naming a protected CLI
+        # (catches unlisted flags like `node --title x .../shearpin.mjs allow-once` and `bun x shearpin allow-once`)
+        for pos, tok in enumerate(tokens):
+            if tok in {"-e", "--eval", "-p", "--print"}:
                 return None, [], []
-            if t in node_val_flags:
-                idx += 2
+            if tok.startswith("-"):
                 continue
-            if t.startswith("-"):
-                idx += 1
-                continue
-            break
-        if idx < len(tokens):
-            script_stem = Path(tokens[idx]).stem.lower()
-            script_name = Path(tokens[idx]).name.lower()
-            if script_stem in PROTECTED_CLI_BINARIES or script_name in PROTECTED_CLI_BINARIES:
-                return tokens[idx + 1 :], [], []
+            norm = _normalize_pkg_or_bin(tok)
+            stem = Path(tok).stem.lower()
+            name = Path(tok).name.lower()
+            if norm in PROTECTED_CLI_BINARIES or stem in PROTECTED_CLI_BINARIES or name in PROTECTED_CLI_BINARIES:
+                return tokens[pos + 1 :], [], []
         return None, [], []
     else:
         return None, [], []
@@ -2501,9 +2503,17 @@ def _extract_protected_cli_rest_from_runner(
                 shell_payloads.append(t.split("=", 1)[1])
                 idx += 1
                 continue
-            if t.startswith("-c") and len(t) > 2:
-                shell_payloads.append(t[2:])
-                idx += 1
+            if t.startswith("-") and not t.startswith("--") and "c" in t[1:]:
+                c_pos = t.index("c", 1)
+                attached = t[c_pos + 1 :]
+                if attached:
+                    shell_payloads.append(attached)
+                    idx += 1
+                elif idx + 1 < len(tokens):
+                    shell_payloads.append(tokens[idx + 1])
+                    idx += 2
+                else:
+                    idx += 1
                 continue
         if t in value_flags:
             if idx + 1 < len(tokens) and _normalize_pkg_or_bin(tokens[idx + 1]) in PROTECTED_CLI_BINARIES:
@@ -2525,6 +2535,16 @@ def _extract_protected_cli_rest_from_runner(
         cand = _normalize_pkg_or_bin(tokens[idx])
         if cand in PROTECTED_CLI_BINARIES:
             return tokens[idx + 1 :], [], shell_payloads
+        # Fallback scan after idx so unlisted value-taking runner flags
+        # (e.g. `uvx -w pip shearpin ...`, `npx --cache /tmp shearpin ...`) cannot hide the target CLI.
+        for pos in range(idx + 1, len(tokens)):
+            tok = tokens[pos]
+            if tok.startswith("-"):
+                continue
+            norm = _normalize_pkg_or_bin(tok)
+            stem = Path(tok).stem.lower()
+            if norm in PROTECTED_CLI_BINARIES or stem in PROTECTED_CLI_BINARIES:
+                return tokens[pos + 1 :], tokens[idx:], shell_payloads
         # Delegate remaining argv (e.g. `uv run python3 -m harness_kit allow-once`) recursively
         return (tokens[idx:] if matched_from_spec else None), tokens[idx:], shell_payloads
     return None, [], shell_payloads
@@ -2532,8 +2552,10 @@ def _extract_protected_cli_rest_from_runner(
 
 def check_human_only_cli_segment(argv: list[str], _depth: int = 0) -> str | None:
     """Unconditionally block agent shell calls to human-only control-plane CLIs."""
-    if not argv or _depth > 4:
+    if not argv:
         return None
+    if _depth > 4:
+        return "[core.human_only.depth] Excessive nested runner/shell depth is blocked by global harness."
     binary = Path(argv[0]).name
     rest: list[str] | None = None
     if binary.lower() in PROTECTED_CLI_BINARIES:

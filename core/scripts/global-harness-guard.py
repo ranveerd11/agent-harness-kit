@@ -2381,18 +2381,31 @@ def _normalize_pkg_or_bin(tok: str) -> str:
     return raw.strip().lower()
 
 
-def _slice_after_subcommand(tokens: list[str], subcommands: tuple[tuple[str, ...], ...]) -> list[str] | None:
-    """Locate the first matching runner subcommand sequence anywhere in tokens,
-    so unlisted value-taking global flags (e.g. `npm --cache /tmp exec ...`,
-    `uv --color never tool run ...`) can never hide the subcommand."""
-    for pos in range(len(tokens)):
-        if tokens[pos] == "--":
+def _slice_after_subcommand(
+    tokens: list[str],
+    subcommands: tuple[tuple[str, ...], ...],
+    global_value_flags: set[str] | None = None,
+) -> tuple[tuple[str, ...] | None, list[str] | None]:
+    """Locate the first matching runner subcommand sequence left-to-right before `--`,
+    skipping known global value-taking flags so flag values like `-C x` never match."""
+    vflags = global_value_flags or set()
+    pos = 0
+    while pos < len(tokens):
+        tok = tokens[pos]
+        if tok == "--":
             break
+        if tok in vflags:
+            pos += 2
+            continue
+        if tok.startswith("--") and "=" in tok:
+            pos += 1
+            continue
         for seq in subcommands:
             n = len(seq)
             if pos + n <= len(tokens) and tuple(tokens[pos : pos + n]) == seq:
-                return tokens[pos + n :]
-    return None
+                return seq, tokens[pos + n :]
+        pos += 1
+    return None, None
 
 
 def _extract_protected_cli_rest_from_runner(
@@ -2405,7 +2418,11 @@ def _extract_protected_cli_rest_from_runner(
     tokens = list(argv[1:])
     shell_payloads: list[str] = []
     if binary == "uv":
-        sliced = _slice_after_subcommand(tokens, (("tool", "run"), ("run",), ("x",)))
+        _, sliced = _slice_after_subcommand(
+            tokens,
+            (("tool", "run"), ("run",), ("x",)),
+            {"--directory", "-C", "--project", "--config-file", "--cache-dir", "--python", "-p", "--color", "--link-mode"},
+        )
         if sliced is None:
             return None, [], []
         tokens = sliced
@@ -2420,7 +2437,7 @@ def _extract_protected_cli_rest_from_runner(
             "--python", "-p", "--index-url", "--extra-index-url",
         }
     elif binary == "pipx":
-        sliced = _slice_after_subcommand(tokens, (("run",),))
+        _, sliced = _slice_after_subcommand(tokens, (("run",),), set())
         if sliced is None:
             return None, [], []
         tokens = sliced
@@ -2428,28 +2445,52 @@ def _extract_protected_cli_rest_from_runner(
     elif binary in {"npx", "bunx"}:
         value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig"}
     elif binary == "npm":
-        sliced = _slice_after_subcommand(tokens, (("exec",), ("x",)))
+        _, sliced = _slice_after_subcommand(
+            tokens,
+            (("exec",), ("x",)),
+            {"--prefix", "-C", "--userconfig", "--registry", "--loglevel", "--cache", "--workspace", "-w"},
+        )
         if sliced is None:
             return None, [], []
         tokens = sliced
         value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig", "--workspace", "-w"}
     elif binary in {"pnpm", "yarn"}:
-        sliced = _slice_after_subcommand(tokens, (("dlx",),))
+        _, sliced = _slice_after_subcommand(
+            tokens,
+            (("dlx",),),
+            {"--dir", "-C", "--cwd", "--filter", "--loglevel"},
+        )
         if sliced is None:
             return None, [], []
         tokens = sliced
         value_flags = {"-p", "--package"}
     elif binary == "bun":
-        x_sliced = _slice_after_subcommand(tokens, (("x",),))
-        if x_sliced is not None:
-            # Treat `bun x ...` identically to `bunx ...`
+        # Check whether a protected script appears before any `x` subcommand;
+        # only treat as `bunx` when `x` is the first subcommand before any script path.
+        first_script_pos = next(
+            (
+                p for p, tok in enumerate(tokens)
+                if not tok.startswith("-")
+                and (
+                    _normalize_pkg_or_bin(tok) in PROTECTED_CLI_BINARIES
+                    or Path(tok).stem.lower() in PROTECTED_CLI_BINARIES
+                    or Path(tok).name.lower() in PROTECTED_CLI_BINARIES
+                )
+            ),
+            None,
+        )
+        matched_seq, sliced_prefix = _slice_after_subcommand(
+            tokens[:first_script_pos] if first_script_pos is not None else tokens,
+            (("x",), ("run",)),
+            {"--cwd", "--config", "-c", "--env-file"},
+        )
+        if matched_seq == ("x",) and sliced_prefix is not None:
+            # Treat `bun x ...` identically to `bunx ...`, preserving tokens from first_script_pos onward
             binary = "bunx"
-            tokens = x_sliced
+            tokens = sliced_prefix + (tokens[first_script_pos:] if first_script_pos is not None else [])
             value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig"}
         else:
-            run_sliced = _slice_after_subcommand(tokens, (("run",),))
-            if run_sliced is not None:
-                tokens = run_sliced
+            # Scan full original tokens so trailing args like `run` or `x` can never truncate the script path
             for pos, tok in enumerate(tokens):
                 if tok in {"-e", "--eval", "-p", "--print"}:
                     return None, [], []
@@ -2462,13 +2503,7 @@ def _extract_protected_cli_rest_from_runner(
                     return tokens[pos + 1 :], [], []
             return None, [], []
     elif binary in {"node", "deno"}:
-        if binary == "deno":
-            run_sliced = _slice_after_subcommand(tokens, (("run",),))
-            if run_sliced is not None:
-                tokens = run_sliced
-
-        # Defense-in-depth scan for any script/package token naming a protected CLI
-        # (catches unlisted flags like `node --title x .../shearpin.mjs allow-once`)
+        # Scan full original tokens so trailing args like `run` or unlisted flags can never hide the script path
         for pos, tok in enumerate(tokens):
             if tok in {"-e", "--eval", "-p", "--print"}:
                 return None, [], []

@@ -137,6 +137,7 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: dist-pypi/
+          skip-existing: true
 
   publish-github-release:
     needs:
@@ -162,6 +163,7 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           gh release create "$TAG_NAME" \
+            --repo "${GITHUB_REPOSITORY}" \
             dist/*.whl dist/*.tar.gz dist/SHA256SUMS.txt \
             --title "ShearPin $TAG_NAME" \
             --generate-notes
@@ -170,7 +172,7 @@ jobs:
     needs:
       - build-and-smoke-test
       - publish-github-release
-    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
+    if: always() && needs.build-and-smoke-test.result == 'success' && ((startsWith(github.ref, 'refs/tags/v') && needs.publish-github-release.result == 'success') || (github.event_name == 'workflow_dispatch' && !inputs.dry_run))
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -195,21 +197,43 @@ jobs:
           registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
 
-      - name: Stamp verified wheel SHA-256 from SHA256SUMS.txt and publish with OIDC provenance
+      - name: Stamp verified wheel SHA-256 and publish with OIDC provenance
         working-directory: packages/npm/shearpin
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          (cd ../../../dist && sha256sum -c SHA256SUMS.txt)
-          node -e '
-            const fs = require("fs");
-            const crypto = require("crypto");
-            const sums = JSON.parse(fs.readFileSync("checksums.json", "utf8"));
-            const whl = fs.readdirSync("../../../dist").find(f => f.endsWith(".whl"));
-            if (!whl) throw new Error("Missing built wheel");
-            const actual = crypto.createHash("sha256").update(fs.readFileSync("../../../dist/" + whl)).digest("hex");
-            sums.wheel_filename = whl;
-            sums.wheel_sha256 = actual;
-            fs.writeFileSync("checksums.json", JSON.stringify(sums, null, 2) + "\n", "utf8");
-          '
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            # On manual publish dispatch, verify checksums.json matches the published GitHub Release SHA256SUMS.txt
+            VER="$(node -p "require('./package.json').version")"
+            gh release download "v${VER}" --repo "${GITHUB_REPOSITORY}" -p "SHA256SUMS.txt" -O release-SHA256SUMS.txt
+            node -e '
+              const fs = require("fs");
+              const sums = JSON.parse(fs.readFileSync("checksums.json", "utf8"));
+              const relLines = fs.readFileSync("release-SHA256SUMS.txt", "utf8").trim().split(/\r?\n/);
+              const whlLine = relLines.find(l => l.trim().endsWith(".whl"));
+              if (!whlLine) throw new Error("Missing wheel entry in release SHA256SUMS.txt");
+              const [relSha, relFile] = whlLine.trim().split(/\s+/);
+              if (sums.wheel_sha256 !== relSha || sums.wheel_filename !== relFile) {
+                throw new Error(`checksums.json (${sums.wheel_sha256}) != GitHub Release (${relSha})`);
+              }
+              console.log("Verified checksums.json matches published GitHub Release:", relFile, relSha);
+            '
+            rm -f release-SHA256SUMS.txt
+          else
+            (cd ../../../dist && sha256sum -c SHA256SUMS.txt)
+            node -e '
+              const fs = require("fs");
+              const crypto = require("crypto");
+              const sums = JSON.parse(fs.readFileSync("checksums.json", "utf8"));
+              const whl = fs.readdirSync("../../../dist").find(f => f.endsWith(".whl"));
+              if (!whl) throw new Error("Missing built wheel");
+              const actual = crypto.createHash("sha256").update(fs.readFileSync("../../../dist/" + whl)).digest("hex");
+              sums.wheel_filename = whl;
+              sums.wheel_sha256 = actual;
+              fs.writeFileSync("checksums.json", JSON.stringify(sums, null, 2) + "\n", "utf8");
+            '
+          fi
           npm pack --dry-run
           npm test
           npm publish --provenance --access public

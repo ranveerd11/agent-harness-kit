@@ -2,7 +2,7 @@
   "version": "0.3.0",
   "wheel_filename": "shearpin-0.3.0-py3-none-any.whl",
   "wheel_url": "https://github.com/ranveerd11/shearpin/releases/download/v0.3.0/shearpin-0.3.0-py3-none-any.whl",
-  "wheel_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "wheel_sha256": "8522d35f01bc59e26f8af024944e726c5da3b20fda60f5af9a72041124df1e86",
   "max_bytes": 10485760,
   "allowed_hosts": [
     "github.com",

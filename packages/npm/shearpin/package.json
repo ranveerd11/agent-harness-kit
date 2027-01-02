@@ -1,0 +1,43 @@
+{
+  "name": "shearpin",
+  "version": "0.3.0",
+  "description": "Zero-dependency pinned SHA-256 npx launcher for ShearPin (fail-closed runtime firewall, OS sandbox, and audit plane for AI coding agents).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "homepage": "https://github.com/ranveerd11/shearpin",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ranveerd11/shearpin.git",
+    "directory": "packages/npm/shearpin"
+  },
+  "bugs": {
+    "url": "https://github.com/ranveerd11/shearpin/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "shearpin": "./bin/shearpin.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "checksums.json",
+    "README.md"
+  ],
+  "keywords": [
+    "ai",
+    "agent",
+    "security",
+    "firewall",
+    "guardrails",
+    "sandbox",
+    "claude-code",
+    "codex",
+    "opencode"
+  ],
+  "dependencies": {},
+  "scripts": {
+    "test": "node --test test/wrapper.test.mjs"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "name": "shearpin",
+  "owner": {
+    "name": "ShearPin Maintainers",
+    "url": "https://github.com/ranveerd11/shearpin"
+  },
+  "metadata": {
+    "description": "Official ShearPin marketplace for fail-closed AI coding agent security guardrails.",
+    "version": "0.3.0"
+  },
+  "plugins": [
+    {
+      "name": "shearpin",
+      "source": "./",
+      "description": "Fail-closed Tier-0 PreToolUse runtime firewall, PostToolUse secret scrubber, Domain Security Packs, and read-only subagent RBAC.",
+      "version": "0.3.0",
+      "author": {
+        "name": "ShearPin Maintainers",
+        "url": "https://github.com/ranveerd11/shearpin"
+      },
+      "homepage": "https://github.com/ranveerd11/shearpin",
+      "repository": "https://github.com/ranveerd11/shearpin",
+      "license": "Apache-2.0",
+      "category": "security",
+      "keywords": [
+        "security",
+        "guardrails",
+        "firewall",
+        "audit",
+        "hooks"
+      ]
+    }
+  ]
+}

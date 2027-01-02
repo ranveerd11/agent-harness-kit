@@ -1,0 +1,26 @@
+{
+  "name": "shearpin",
+  "version": "0.3.0",
+  "description": "Fail-closed Tier-0 PreToolUse runtime firewall, PostToolUse secret scrubber, Domain Security Packs, hash-chained audit trail, and 4-tier read-only subagent RBAC for Claude Code.",
+  "author": {
+    "name": "ShearPin Maintainers",
+    "url": "https://github.com/ranveerd11/shearpin"
+  },
+  "homepage": "https://github.com/ranveerd11/shearpin",
+  "repository": "https://github.com/ranveerd11/shearpin",
+  "license": "Apache-2.0",
+  "keywords": [
+    "security",
+    "guardrails",
+    "firewall",
+    "sandbox",
+    "audit",
+    "hooks",
+    "claude-code"
+  ],
+  "skills": "./core/skills",
+  "agents": [
+    "./targets/claude-code/agents/repo-scout.md",
+    "./targets/claude-code/agents/strategic-advisor.md"
+  ]
+}

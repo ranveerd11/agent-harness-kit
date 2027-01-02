@@ -22,5 +22,8 @@
   "agents": [
     "./targets/claude-code/agents/repo-scout.md",
     "./targets/claude-code/agents/strategic-advisor.md"
-  ]
+  ],
+  "network": {
+    "hosts": []
+  }
 }

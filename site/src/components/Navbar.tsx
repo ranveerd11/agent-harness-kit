@@ -1,5 +1,39 @@
 import { useEffect, useState } from 'react';
-import { Moon, ShieldCheck, Sun } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
+
+function ShearPinMark() {
+  return (
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+    >
+      <rect x="2" y="2" width="60" height="60" rx="14" fill="#201d1b" stroke="#443d38" strokeWidth="2.4" />
+      <path
+        d="M14 28V20C14 16.686 16.686 14 20 14H36L28.5 21.5H21.5V28.5L14 36V28Z"
+        fill="#f5f3ef"
+      />
+      <path
+        d="M50 36V44C50 47.314 47.314 50 44 50H28L35.5 42.5H42.5V35.5L50 28V36Z"
+        fill="#f5f3ef"
+      />
+      <g transform="rotate(-45 32 32)">
+        <path
+          d="M47.8 25H51.4C53.057 25 54.4 26.343 54.4 28V36C54.4 37.657 53.057 39 51.4 39H47.8V25Z"
+          fill="#e27152"
+        />
+        <rect x="35.8" y="27.6" width="10.2" height="8.8" rx="1.2" fill="#e27152" />
+        <path
+          d="M15.9 27.6H27.2C27.863 27.6 28.4 28.137 28.4 28.8V35.2C28.4 35.863 27.863 36.4 27.2 36.4H15.9C13.47 36.4 11.5 34.43 11.5 32C11.5 29.57 13.47 27.6 15.9 27.6Z"
+          fill="#e27152"
+        />
+      </g>
+      <circle cx="32" cy="32" r="2.2" fill="#f5f3ef" />
+    </svg>
+  );
+}
 
 const STORAGE_KEY = 'color-scheme';
 
@@ -76,7 +110,7 @@ export function Navbar() {
     <header className="site-nav">
       <div className="container site-nav__inner">
         <a href="#top" className="site-nav__brand">
-          <ShieldCheck size={20} strokeWidth={1.75} aria-hidden="true" />
+          <ShearPinMark />
           <span>ShearPin</span>
         </a>
 

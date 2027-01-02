@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -33,14 +34,23 @@ class TestClaudeCodePluginManifest:
         assert mkt_path.is_file()
         assert HOOKS_JSON.is_file()
 
-        # .claude-plugin/ must contain only manifest files
+        # .claude-plugin/ must contain only manifest files and optional directory icon
         entries = {p.name for p in PLUGIN_DIR.iterdir()}
-        assert entries <= {"plugin.json", "marketplace.json"}
+        assert entries <= {"plugin.json", "marketplace.json", "icon.png"}
+
+        icon_path = PLUGIN_DIR / "icon.png"
+        assert icon_path.is_file(), "Anthropic Plugin Directory requires .claude-plugin/icon.png"
+        icon_bytes = icon_path.read_bytes()
+        assert len(icon_bytes) < 2 * 1024 * 1024, "icon.png must be under 2 MB"
+        assert icon_bytes[:8] == b"\x89PNG\r\n\x1a\n", "icon.png must be a valid PNG"
+        width, height = struct.unpack(">II", icon_bytes[16:24])
+        assert width == height and 512 <= width <= 2048, f"icon.png must be 512-2048px square, got {width}x{height}"
 
         plugin = json.loads(plugin_path.read_text(encoding="utf-8"))
         assert plugin["name"] == "shearpin"
         assert plugin["version"] == __version__
         assert plugin["license"] == "Apache-2.0"
+        assert plugin.get("network") == {"hosts": []}
 
         mkt = json.loads(mkt_path.read_text(encoding="utf-8"))
         assert mkt["name"] == "shearpin"
@@ -124,11 +134,11 @@ class TestClaudeCodePluginManifest:
         if not claude_bin:
             pytest.skip("claude CLI not installed on this runner")
         p = subprocess.run(
-            [claude_bin, "plugin", "validate", "--strict", str(REPO_ROOT)],
+            [claude_bin, "plugin", "validate", "--profile", "directory", "--strict", str(REPO_ROOT)],
             capture_output=True,
             text=True,
         )
-        assert p.returncode == 0, f"claude plugin validate --strict failed:\n{p.stdout}\n{p.stderr}"
+        assert p.returncode == 0, f"claude plugin validate --profile directory --strict failed:\n{p.stdout}\n{p.stderr}"
 
 
 class TestNpmWrapperSupplyChain:

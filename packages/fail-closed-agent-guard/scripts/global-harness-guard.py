@@ -2381,24 +2381,18 @@ def _normalize_pkg_or_bin(tok: str) -> str:
     return raw.strip().lower()
 
 
-def _skip_leading_flags(tokens: list[str], value_flags: set[str]) -> list[str]:
-    """Skip leading global flags (e.g. -q, --silent, --directory <dir>) before a runner subcommand."""
-    idx = 0
-    while idx < len(tokens):
-        t = tokens[idx]
-        if t == "--":
-            return tokens[idx + 1 :]
-        if t in value_flags:
-            idx += 2
-            continue
-        if t.startswith("--") and "=" in t:
-            idx += 1
-            continue
-        if t.startswith("-"):
-            idx += 1
-            continue
-        break
-    return tokens[idx:]
+def _slice_after_subcommand(tokens: list[str], subcommands: tuple[tuple[str, ...], ...]) -> list[str] | None:
+    """Locate the first matching runner subcommand sequence anywhere in tokens,
+    so unlisted value-taking global flags (e.g. `npm --cache /tmp exec ...`,
+    `uv --color never tool run ...`) can never hide the subcommand."""
+    for pos in range(len(tokens)):
+        if tokens[pos] == "--":
+            break
+        for seq in subcommands:
+            n = len(seq)
+            if pos + n <= len(tokens) and tuple(tokens[pos : pos + n]) == seq:
+                return tokens[pos + n :]
+    return None
 
 
 def _extract_protected_cli_rest_from_runner(
@@ -2411,16 +2405,10 @@ def _extract_protected_cli_rest_from_runner(
     tokens = list(argv[1:])
     shell_payloads: list[str] = []
     if binary == "uv":
-        tokens = _skip_leading_flags(
-            tokens,
-            {"--directory", "-C", "--project", "--config-file", "--cache-dir", "--python", "-p"},
-        )
-        if len(tokens) >= 2 and tokens[0] == "tool" and tokens[1] == "run":
-            tokens = tokens[2:]
-        elif tokens and tokens[0] in {"run", "x"}:
-            tokens = tokens[1:]
-        else:
+        sliced = _slice_after_subcommand(tokens, (("tool", "run"), ("run",), ("x",)))
+        if sliced is None:
             return None, [], []
+        tokens = sliced
         value_flags = {
             "--from", "--with", "--with-editable", "--with-requirements",
             "--python", "-p", "--index-url", "--extra-index-url",
@@ -2432,35 +2420,36 @@ def _extract_protected_cli_rest_from_runner(
             "--python", "-p", "--index-url", "--extra-index-url",
         }
     elif binary == "pipx":
-        tokens = _skip_leading_flags(tokens, set())
-        if not tokens or tokens[0] != "run":
+        sliced = _slice_after_subcommand(tokens, (("run",),))
+        if sliced is None:
             return None, [], []
-        tokens = tokens[1:]
+        tokens = sliced
         value_flags = {"--spec", "--python", "--index-url", "--pip-args"}
     elif binary in {"npx", "bunx"}:
         value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig"}
     elif binary == "npm":
-        tokens = _skip_leading_flags(tokens, {"--prefix", "-C", "--userconfig", "--registry", "--loglevel"})
-        if not tokens or tokens[0] not in {"exec", "x"}:
+        sliced = _slice_after_subcommand(tokens, (("exec",), ("x",)))
+        if sliced is None:
             return None, [], []
-        tokens = tokens[1:]
+        tokens = sliced
         value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig", "--workspace", "-w"}
     elif binary in {"pnpm", "yarn"}:
-        tokens = _skip_leading_flags(tokens, {"--dir", "-C", "--cwd", "--filter"})
-        if not tokens or tokens[0] != "dlx":
+        sliced = _slice_after_subcommand(tokens, (("dlx",),))
+        if sliced is None:
             return None, [], []
-        tokens = tokens[1:]
+        tokens = sliced
         value_flags = {"-p", "--package"}
     elif binary == "bun":
-        stripped = _skip_leading_flags(tokens, {"--cwd", "--config", "-c", "--env-file"})
-        if stripped and stripped[0] == "x":
+        x_sliced = _slice_after_subcommand(tokens, (("x",),))
+        if x_sliced is not None:
             # Treat `bun x ...` identically to `bunx ...`
             binary = "bunx"
-            tokens = stripped[1:]
+            tokens = x_sliced
             value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig"}
         else:
-            if stripped and stripped[0] == "run":
-                tokens = stripped[1:]
+            run_sliced = _slice_after_subcommand(tokens, (("run",),))
+            if run_sliced is not None:
+                tokens = run_sliced
             for pos, tok in enumerate(tokens):
                 if tok in {"-e", "--eval", "-p", "--print"}:
                     return None, [], []
@@ -2474,9 +2463,9 @@ def _extract_protected_cli_rest_from_runner(
             return None, [], []
     elif binary in {"node", "deno"}:
         if binary == "deno":
-            stripped = _skip_leading_flags(tokens, {"--cwd", "--config", "-c", "--env-file"})
-            if stripped and stripped[0] == "run":
-                tokens = stripped[1:]
+            run_sliced = _slice_after_subcommand(tokens, (("run",),))
+            if run_sliced is not None:
+                tokens = run_sliced
 
         # Defense-in-depth scan for any script/package token naming a protected CLI
         # (catches unlisted flags like `node --title x .../shearpin.mjs allow-once`)
@@ -2494,39 +2483,64 @@ def _extract_protected_cli_rest_from_runner(
     else:
         return None, [], []
 
+    # Collect -c/--call and pnpm --shell-mode/-s across all tokens before `--`
+    # so unlisted value-taking flags (e.g. `npx --cache /tmp -c ...`) cannot hide shell payloads.
+    pnpm_shell_mode = False
+    if binary in {"npx", "bunx", "npm", "pnpm"}:
+        scan_i = 0
+        while scan_i < len(tokens):
+            t = tokens[scan_i]
+            if t == "--":
+                break
+            if binary == "pnpm" and (t in {"--shell-mode", "-s"} or t.startswith("--shell-mode=")):
+                if not t.lower().endswith("=false"):
+                    pnpm_shell_mode = True
+                scan_i += 1
+                continue
+            if binary in {"npx", "bunx", "npm"}:
+                if t in {"-c", "--call"}:
+                    if scan_i + 1 < len(tokens):
+                        shell_payloads.append(tokens[scan_i + 1])
+                    scan_i += 2
+                    continue
+                if t.startswith("--call="):
+                    shell_payloads.append(t.split("=", 1)[1])
+                    scan_i += 1
+                    continue
+                if t.startswith("-") and not t.startswith("--") and "c" in t[1:]:
+                    c_pos = t.index("c", 1)
+                    attached = t[c_pos + 1 :]
+                    if attached:
+                        shell_payloads.append(attached)
+                        scan_i += 1
+                    elif scan_i + 1 < len(tokens):
+                        shell_payloads.append(tokens[scan_i + 1])
+                        scan_i += 2
+                    else:
+                        scan_i += 1
+                    continue
+            scan_i += 1
+
     idx = 0
     matched_from_spec = False
-    pnpm_shell_mode = False
     while idx < len(tokens):
         t = tokens[idx]
         if t == "--":
             idx += 1
             break
-        if binary == "pnpm" and t in {"--shell-mode", "-s"}:
-            pnpm_shell_mode = True
+        if binary == "pnpm" and (t in {"--shell-mode", "-s"} or t.startswith("--shell-mode=")):
             idx += 1
             continue
         if binary in {"npx", "bunx", "npm"}:
             if t in {"-c", "--call"}:
-                if idx + 1 < len(tokens):
-                    shell_payloads.append(tokens[idx + 1])
                 idx += 2
                 continue
             if t.startswith("--call="):
-                shell_payloads.append(t.split("=", 1)[1])
                 idx += 1
                 continue
             if t.startswith("-") and not t.startswith("--") and "c" in t[1:]:
                 c_pos = t.index("c", 1)
-                attached = t[c_pos + 1 :]
-                if attached:
-                    shell_payloads.append(attached)
-                    idx += 1
-                elif idx + 1 < len(tokens):
-                    shell_payloads.append(tokens[idx + 1])
-                    idx += 2
-                else:
-                    idx += 1
+                idx += 1 if t[c_pos + 1 :] else 2
                 continue
         if t in value_flags:
             if idx + 1 < len(tokens) and _normalize_pkg_or_bin(tokens[idx + 1]) in PROTECTED_CLI_BINARIES:
@@ -2577,6 +2591,8 @@ def check_human_only_cli_segment(argv: list[str], _depth: int = 0) -> str | None
     rest: list[str] | None = None
     if binary.lower() in PROTECTED_CLI_BINARIES:
         rest = argv[1:]
+    elif binary == "eval" and _depth > 0:
+        return "[core.human_only.eval] Nested 'eval' inside runner/shell payload is unconditionally blocked."
     elif binary in SHELL_BINARIES:
         c_payload = extract_shell_c_payload(argv)
         if c_payload is not None:

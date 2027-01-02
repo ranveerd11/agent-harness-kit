@@ -2450,28 +2450,36 @@ def _extract_protected_cli_rest_from_runner(
         if not tokens or tokens[0] != "dlx":
             return None, [], []
         tokens = tokens[1:]
-        value_flags = {"-p", "--package", "--shell-mode"}
-    elif binary in {"node", "bun", "deno"}:
-        if binary == "bun":
-            stripped = _skip_leading_flags(tokens, {"--cwd", "--config", "-c", "--env-file"})
-            if stripped and stripped[0] == "x":
+        value_flags = {"-p", "--package"}
+    elif binary == "bun":
+        stripped = _skip_leading_flags(tokens, {"--cwd", "--config", "-c", "--env-file"})
+        if stripped and stripped[0] == "x":
+            # Treat `bun x ...` identically to `bunx ...`
+            binary = "bunx"
+            tokens = stripped[1:]
+            value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig"}
+        else:
+            if stripped and stripped[0] == "run":
                 tokens = stripped[1:]
-                value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig"}
-            elif stripped and stripped[0] == "run":
-                tokens = stripped[1:]
-                value_flags = set()
-            else:
-                value_flags = set()
-        elif binary == "deno":
+            for pos, tok in enumerate(tokens):
+                if tok in {"-e", "--eval", "-p", "--print"}:
+                    return None, [], []
+                if tok.startswith("-"):
+                    continue
+                norm = _normalize_pkg_or_bin(tok)
+                stem = Path(tok).stem.lower()
+                name = Path(tok).name.lower()
+                if norm in PROTECTED_CLI_BINARIES or stem in PROTECTED_CLI_BINARIES or name in PROTECTED_CLI_BINARIES:
+                    return tokens[pos + 1 :], [], []
+            return None, [], []
+    elif binary in {"node", "deno"}:
+        if binary == "deno":
             stripped = _skip_leading_flags(tokens, {"--cwd", "--config", "-c", "--env-file"})
             if stripped and stripped[0] == "run":
                 tokens = stripped[1:]
-            value_flags = set()
-        else:
-            value_flags = set()
 
         # Defense-in-depth scan for any script/package token naming a protected CLI
-        # (catches unlisted flags like `node --title x .../shearpin.mjs allow-once` and `bun x shearpin allow-once`)
+        # (catches unlisted flags like `node --title x .../shearpin.mjs allow-once`)
         for pos, tok in enumerate(tokens):
             if tok in {"-e", "--eval", "-p", "--print"}:
                 return None, [], []
@@ -2488,11 +2496,16 @@ def _extract_protected_cli_rest_from_runner(
 
     idx = 0
     matched_from_spec = False
+    pnpm_shell_mode = False
     while idx < len(tokens):
         t = tokens[idx]
         if t == "--":
             idx += 1
             break
+        if binary == "pnpm" and t in {"--shell-mode", "-s"}:
+            pnpm_shell_mode = True
+            idx += 1
+            continue
         if binary in {"npx", "bunx", "npm"}:
             if t in {"-c", "--call"}:
                 if idx + 1 < len(tokens):
@@ -2530,6 +2543,10 @@ def _extract_protected_cli_rest_from_runner(
             idx += 1
             continue
         break
+
+    if pnpm_shell_mode and idx < len(tokens):
+        # pnpm dlx --shell-mode / -s executes the command argument(s) via a shell
+        shell_payloads.append(" ".join(tokens[idx:]))
 
     if idx < len(tokens):
         cand = _normalize_pkg_or_bin(tokens[idx])

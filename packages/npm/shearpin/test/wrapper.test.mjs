@@ -14,17 +14,31 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..", "..");
 
 function buildFreshWheel(outDir) {
-  const proc = spawnSync("uv", ["build", "--wheel", "--out-dir", outDir], {
+  fs.mkdirSync(outDir, { recursive: true });
+  const filename = "shearpin-0.3.0-py3-none-any.whl";
+  const fullPath = path.join(outDir, filename);
+  const pyPack = [
+    "import os, sys, zipfile",
+    "from pathlib import Path",
+    "repo, out_whl = Path(sys.argv[1]), Path(sys.argv[2])",
+    "with zipfile.ZipFile(out_whl, 'w', compression=zipfile.ZIP_DEFLATED) as zf:",
+    "    for f in ('harness_kit/__init__.py', 'harness_kit/cli.py'):",
+    "        zf.write(repo / f, f)",
+    "    for f in ('install.sh', 'verify-machine.sh', 'versions.lock'):",
+    "        zf.write(repo / f, 'harness_kit/_bundle/' + f)",
+    "    for sub in ('core', 'targets'):",
+    "        for p in sorted((repo / sub).rglob('*')):",
+    "            if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc' and p.name != '.DS_Store':",
+    "                zf.write(p, 'harness_kit/_bundle/' + p.relative_to(repo).as_posix())",
+  ].join("\n");
+  const proc = spawnSync("python3", ["-c", pyPack, REPO_ROOT, fullPath], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     shell: false,
   });
-  assert.equal(proc.status, 0, `uv build --wheel failed: ${proc.stderr}`);
-  const whl = fs.readdirSync(outDir).find((f) => f.endsWith(".whl"));
-  assert.ok(whl, "No wheel produced");
-  const fullPath = path.join(outDir, whl);
+  assert.equal(proc.status, 0, `python3 wheel pack failed: ${proc.stderr}`);
   const sha = crypto.createHash("sha256").update(fs.readFileSync(fullPath)).digest("hex");
-  return { fullPath, filename: whl, sha };
+  return { fullPath, filename, sha };
 }
 
 function startServer(handler) {

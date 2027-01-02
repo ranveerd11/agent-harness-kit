@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Idempotent, Cross-Platform Multi-Harness Engineering Installer
 # Usage:
-#   ./install.sh --target claude-code|antigravity|codex|opencode|t3code|grok-build|copilot|both|all|auto [--dry-run] [--uninstall] [--install-mcp] [--install-context-mode] [--with-sandbox]
+#   ./install.sh --target claude-code|antigravity|codex|opencode|t3code|grok-build|copilot|both|all|auto [--dry-run] [--uninstall] [--install-mcp] [--install-context-mode] [--with-sandbox] [--with-workflow-skills]
 
 set -euo pipefail
 
@@ -12,6 +12,7 @@ UNINSTALL=0
 INSTALL_MCP=0
 INSTALL_CTX=0
 WITH_SANDBOX=0
+WITH_WORKFLOW_SKILLS=0
 
 # shellcheck source=/dev/null
 source "$REPO_ROOT/versions.lock"
@@ -19,7 +20,7 @@ source "$REPO_ROOT/versions.lock"
 usage() {
     cat <<'EOF' >&2
 Usage:
-  ./install.sh --target <targets> [--dry-run] [--uninstall] [--install-mcp] [--install-context-mode]
+  ./install.sh --target <targets> [--dry-run] [--uninstall] [--install-mcp] [--install-context-mode] [--with-sandbox] [--with-workflow-skills]
 
 Targets (single value or comma-separated list):
   claude-code   Claude Code (~/.claude)
@@ -39,6 +40,7 @@ Options:
   --install-mcp           Register pinned openqodex and rea MCP servers (claude-code, antigravity, codex, opencode)
   --install-context-mode  Run 'context-mode setup --agents claude-code --yes' (claude-code)
   --with-sandbox          Generate declarative OS sandbox profile and verify backend availability
+  --with-workflow-skills  Also install optional role/persona workflow skills alongside the core security skills
   -h, --help              Show this help message
 EOF
     exit 2
@@ -71,6 +73,10 @@ while [[ $# -gt 0 ]]; do
             WITH_SANDBOX=1
             shift
             ;;
+        --with-workflow-skills)
+            WITH_WORKFLOW_SKILLS=1
+            shift
+            ;;
         -h|--help)
             usage
             ;;
@@ -95,7 +101,7 @@ if [[ -r /proc/version ]] && grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null
     echo "Note: WSL detected. Harness files will be installed under Linux HOME ($HOME), not /mnt/c."
 fi
 
-RESOLVED_TARGETS="$(python3 - "$REPO_ROOT" "$TARGET" "$DRY_RUN" "$UNINSTALL" "$INSTALL_MCP" "$OPENQODEX_VERSION" "$REA_AGENTS_VERSION" <<'PY'
+RESOLVED_TARGETS="$(python3 - "$REPO_ROOT" "$TARGET" "$DRY_RUN" "$UNINSTALL" "$INSTALL_MCP" "$OPENQODEX_VERSION" "$REA_AGENTS_VERSION" "$WITH_WORKFLOW_SKILLS" <<'PY'
 from __future__ import annotations
 
 import hashlib
@@ -114,6 +120,7 @@ uninstall = sys.argv[4] == "1"
 install_mcp = sys.argv[5] == "1"
 openqodex_ver = sys.argv[6]
 rea_agents_ver = sys.argv[7]
+with_workflow_skills = sys.argv[8] == "1"
 home = Path.home().resolve()
 ts = time.strftime("%Y%m%d-%H%M%S")
 
@@ -121,6 +128,7 @@ VALID_TARGETS = ("claude-code", "antigravity", "codex", "opencode", "t3code", "g
 TARGET_ALIASES = {"cursor": "grok-build"}
 MANAGED_BEGIN = "# BEGIN agent-harness-kit"
 MANAGED_END = "# END agent-harness-kit"
+SUPPORTED_MANIFEST_VERSION = 1
 
 
 def log(msg: str) -> None:
@@ -253,20 +261,46 @@ class TargetSession:
         if self.manifest_path.is_file():
             try:
                 data = json.loads(self.manifest_path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    return data
-            except (json.JSONDecodeError, OSError):
-                pass
-        return {"version": 1, "target": self.target, "files": {}, "symlinks": {}}
+            except (json.JSONDecodeError, OSError) as exc:
+                sys.stderr.write(
+                    f"Error: Refusing to overwrite unreadable/corrupt manifest {self.manifest_path}: {exc}\n"
+                )
+                sys.exit(1)
+            if not isinstance(data, dict):
+                sys.stderr.write(f"Error: Refusing to overwrite non-object manifest {self.manifest_path}.\n")
+                sys.exit(1)
+            ver = data.get("version", 1)
+            if not isinstance(ver, int) or isinstance(ver, bool) or ver < 1 or ver > SUPPORTED_MANIFEST_VERSION:
+                sys.stderr.write(
+                    f"Error: Unsupported manifest schema version '{ver}' in {self.manifest_path} "
+                    f"(max supported: {SUPPORTED_MANIFEST_VERSION}); failing closed.\n"
+                )
+                sys.exit(1)
+            return data
+        return {"version": SUPPORTED_MANIFEST_VERSION, "target": self.target, "files": {}, "symlinks": {}}
 
     def _rel(self, dst: Path) -> str:
         return dst.relative_to(self.root).as_posix()
 
-    def copy_file(self, src: Path, dst: Path, executable: bool = False) -> None:
+    def copy_file(
+        self,
+        src: Path,
+        dst: Path,
+        executable: bool = False,
+        preserve_unmanaged: bool = False,
+    ) -> None:
+        rel = self._rel(dst)
+        prev_files = self.prev_manifest.get("files") or {}
+        prev_links = self.prev_manifest.get("symlinks") or {}
+        if preserve_unmanaged and os.path.lexists(dst) and rel not in prev_files and rel not in prev_links:
+            root_res = self.root.resolve(strict=False)
+            parent_res = dst.parent.resolve(strict=False)
+            if parent_res == root_res or root_res in parent_res.parents:
+                log(f"[{self.target}] Preserve user-owned file: {dst}")
+                return
         ensure_within_root(self.root, dst)
         data = src.read_bytes()
         digest = sha256_bytes(data)
-        rel = self._rel(dst)
         self.files[rel] = digest
 
         desired_mode = 0o755 if executable else 0o644
@@ -282,7 +316,7 @@ class TargetSession:
             dst.unlink()
         atomic_write_bytes(dst, data, mode=desired_mode)
 
-    def sync_dir(self, src: Path, dst: Path) -> None:
+    def sync_dir(self, src: Path, dst: Path, preserve_unmanaged: bool = False) -> None:
         for item in sorted(src.rglob("*")):
             if item.is_dir():
                 continue
@@ -290,7 +324,7 @@ class TargetSession:
                 continue
             rel_sub = item.relative_to(src)
             is_exec = bool(item.stat().st_mode & 0o111)
-            self.copy_file(item, dst / rel_sub, executable=is_exec)
+            self.copy_file(item, dst / rel_sub, executable=is_exec, preserve_unmanaged=preserve_unmanaged)
 
     def ensure_symlink(self, link_path: Path, link_target: str, fallback_src: Path | None = None) -> None:
         ensure_within_root(self.root, link_path)
@@ -342,6 +376,19 @@ class TargetSession:
             except OSError:
                 self.symlinks.pop(rel, None)
 
+    def _prune_empty_parents(self, removed_path: Path) -> None:
+        skills_root = (self.root / "skills").resolve(strict=False)
+        cur = removed_path.parent
+        while cur != self.root and cur != skills_root:
+            cur_res = cur.resolve(strict=False)
+            if skills_root not in cur_res.parents:
+                break
+            try:
+                cur.rmdir()
+            except OSError:
+                break
+            cur = cur.parent
+
     def cleanup_stale(self) -> None:
         prev_files = self.prev_manifest.get("files") or {}
         prev_links = self.prev_manifest.get("symlinks") or {}
@@ -351,6 +398,7 @@ class TargetSession:
                 log(f"[{self.target}] Remove stale file: {stale}")
                 if not dry_run:
                     stale.unlink()
+                    self._prune_empty_parents(stale)
         for rel in sorted(set(prev_links) - set(self.symlinks)):
             stale = self.root / rel
             if os.path.lexists(stale) and stale.is_symlink():
@@ -360,8 +408,9 @@ class TargetSession:
 
     def save_manifest(self) -> None:
         manifest = {
-            "version": 1,
+            "version": SUPPORTED_MANIFEST_VERSION,
             "target": self.target,
+            "workflow_skills": with_workflow_skills,
             "files": dict(sorted(self.files.items())),
             "symlinks": dict(sorted(self.symlinks.items())),
         }
@@ -567,7 +616,9 @@ def install_common_core(sess: TargetSession, models_src: Path, include_skills: b
         sess.copy_file(repo / "core/scripts/modern-web-bridge.py", root / "scripts/modern-web-bridge.py", executable=True)
     sess.sync_dir(repo / "core/scripts/tests", root / "scripts/tests")
     if include_skills:
-        sess.sync_dir(repo / "core/skills", root / "skills")
+        sess.sync_dir(repo / "core/skills", root / "skills", preserve_unmanaged=True)
+        if with_workflow_skills and (repo / "core/optional-skills").is_dir():
+            sess.sync_dir(repo / "core/optional-skills", root / "skills", preserve_unmanaged=True)
         sess.symlink_shared_agent_skills(root / "skills")
     sess.copy_file(repo / "core/templates/AGENTS.md.template", root / "templates/AGENTS.md.template")
     sess.copy_file(repo / "core/templates/setup-project.sh", root / "templates/setup-project.sh", executable=True)
@@ -720,6 +771,7 @@ def uninstall_target(t: str) -> None:
             log(f"[{t}] Remove file: {p}")
             if not dry_run:
                 p.unlink()
+                sess._prune_empty_parents(p)
     for rel in sorted((sess.prev_manifest.get("symlinks") or {}).keys()):
         p = root / rel
         if os.path.lexists(p) and p.is_symlink():
@@ -755,7 +807,11 @@ for t in $RESOLVED_TARGETS; do
                 echo "[DRY-RUN] Would run: context-mode setup --agents claude-code --yes"
             elif command -v context-mode >/dev/null 2>&1; then
                 context-mode setup --agents claude-code --yes
-                "$REPO_ROOT/install.sh" --target claude-code
+                if [[ "$WITH_WORKFLOW_SKILLS" -eq 1 ]]; then
+                    "$REPO_ROOT/install.sh" --target claude-code --with-workflow-skills
+                else
+                    "$REPO_ROOT/install.sh" --target claude-code
+                fi
             else
                 echo "Warning: context-mode not found in PATH; install via 'npm i -g context-mode@${CONTEXT_MODE_VERSION}'." >&2
             fi

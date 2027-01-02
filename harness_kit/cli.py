@@ -1,14 +1,18 @@
-"""Thin zero-dependency stdlib CLI entrypoint for agent-harness-kit.
+"""Thin zero-dependency stdlib CLI entrypoint for ShearPin (compat alias: harness-kit).
 
 Supports:
-  harness-kit install [--target ...] [--dry-run] [--install-mcp] [--install-context-mode]
-  harness-kit uninstall [--target ...] [--dry-run]
-  harness-kit verify [--target ...] [--skip-live] [--skip-tests]
-  harness-kit doctor [--target ...]
-  harness-kit init-repo [--target ...] [--dry-run] [project_path]
-  harness-kit audit [--since 7d] [--verify-chain] [--format table|json|csv|sarif]
-  harness-kit scan [path] [--format text|json|sarif] [--fail-on critical|high|medium]
-  harness-kit --version
+  shearpin install [--target ...] [--dry-run] [--install-mcp] [--install-context-mode] [--with-sandbox] [--with-workflow-skills]
+  shearpin uninstall [--target ...] [--dry-run]
+  shearpin verify [--target ...] [--skip-live] [--skip-tests] [--with-sandbox]
+  shearpin doctor [--target ...]
+  shearpin init-repo [--target ...] [--dry-run] [project_path]
+  shearpin audit [--since 7d] [--verify-chain] [--format table|json|csv|sarif]
+  shearpin scan [path] [--format text|json|sarif] [--fail-on critical|high|medium]
+  shearpin sandbox [profile|probe|run ...]
+  shearpin allow-once <code> [--ttl 60s]
+  shearpin snapshot|undo|snapshots ...
+  shearpin sync --from <url> --ref <sha>
+  shearpin --version
 """
 
 from __future__ import annotations
@@ -35,10 +39,16 @@ def _is_valid_bundle(candidate: Path) -> bool:
 
 def resolve_bundle_root() -> Optional[Path]:
     """Resolve the trusted bundle root in strict order (never consulting CWD):
-    1. Explicit HARNESS_KIT_BUNDLE_ROOT override (must pass bundle check).
-    2. Packaged wheel bundle at harness_kit/_bundle/.
-    3. Source checkout parent directory (only when pyproject.toml names agent-harness-kit).
+    1. Explicit SHEARPIN_BUNDLE_ROOT override (takes precedence; fails closed if invalid).
+    2. Legacy HARNESS_KIT_BUNDLE_ROOT override (fails closed if invalid).
+    3. Packaged wheel bundle at harness_kit/_bundle/.
+    4. Source checkout parent directory (only when pyproject.toml names shearpin or agent-harness-kit).
     """
+    shearpin_override = os.environ.get("SHEARPIN_BUNDLE_ROOT", "").strip()
+    if shearpin_override:
+        cand = Path(shearpin_override).expanduser().resolve(strict=False)
+        return cand if _is_valid_bundle(cand) else None
+
     env_override = os.environ.get("HARNESS_KIT_BUNDLE_ROOT", "").strip()
     if env_override:
         cand = Path(env_override).expanduser().resolve(strict=False)
@@ -53,7 +63,8 @@ def resolve_bundle_root() -> Optional[Path]:
     pyproject = checkout / "pyproject.toml"
     if pyproject.is_file() and _is_valid_bundle(checkout):
         try:
-            if 'name = "agent-harness-kit"' in pyproject.read_text(encoding="utf-8"):
+            txt = pyproject.read_text(encoding="utf-8")
+            if 'name = "shearpin"' in txt or 'name = "agent-harness-kit"' in txt:
                 return checkout
         except OSError:
             pass
@@ -78,10 +89,10 @@ def _run_python_script(script_path: Path, args: list[str]) -> int:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="harness-kit",
-        description="Provision and verify fail-closed safety guardrails across AI coding harnesses.",
+        prog="shearpin",
+        description="ShearPin: provision and verify fail-closed safety guardrails across AI coding harnesses.",
     )
-    parser.add_argument("--version", action="version", version=f"agent-harness-kit {__version__}")
+    parser.add_argument("--version", action="version", version=f"shearpin {__version__}")
     sub = parser.add_subparsers(dest="subcommand")
 
     p_inst = sub.add_parser("install", help="Install or update harness guardrails for target(s).")
@@ -90,6 +101,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--install-mcp", action="store_true", help="Register pinned MCP servers.")
     p_inst.add_argument("--install-context-mode", action="store_true", help="Run context-mode setup where supported.")
     p_inst.add_argument("--with-sandbox", action="store_true", help="Generate declarative OS sandbox profile and verify backend.")
+    p_inst.add_argument("--with-workflow-skills", action="store_true", help="Also install optional role/persona workflow skills.")
 
     p_uninst = sub.add_parser("uninstall", help="Remove manifest-managed harness files and hooks.")
     p_uninst.add_argument("--target", default="auto", help="Target name(s), comma-separated, all, or auto.")
@@ -164,7 +176,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     root = resolve_bundle_root()
     if root is None:
-        sys.stderr.write("Error: Could not locate a valid agent-harness-kit bundle root; failing closed.\n")
+        sys.stderr.write("Error: Could not locate a valid shearpin bundle root; failing closed.\n")
         return 2
 
     if ns.subcommand == "install":
@@ -177,6 +189,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             args.append("--install-context-mode")
         if ns.with_sandbox:
             args.append("--with-sandbox")
+        if ns.with_workflow_skills:
+            args.append("--with-workflow-skills")
         return _run_bash_script(root / "install.sh", args)
 
     if ns.subcommand == "uninstall":

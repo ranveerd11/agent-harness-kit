@@ -32,10 +32,12 @@ class TestKitIntegrity:
     def test_all_skills_rules_and_agents_parse_strict_yaml(self):
         if REPO_ROOT is None:
             return
-        skills = list((REPO_ROOT / "core" / "skills").glob("*/SKILL.md"))
-        assert len(skills) >= 15
+        core_skills = list((REPO_ROOT / "core" / "skills").glob("*/SKILL.md"))
+        optional_skills = list((REPO_ROOT / "core" / "optional-skills").glob("*/SKILL.md"))
+        assert len(core_skills) == 6
+        assert len(optional_skills) == 13
         seen: set[str] = set()
-        for sk in skills:
+        for sk in core_skills + optional_skills:
             fm = _parse_frontmatter(sk)
             name = fm.get("name")
             assert isinstance(name, str) and name.strip()

@@ -200,6 +200,8 @@ SENSITIVE_FILENAMES = frozenset(
 SENSITIVE_HOME_DIRS = (".ssh", ".aws", ".gnupg")
 PROTECTED_STATE_SUBDIRS = frozenset({"approvals", "challenges", "snapshots", "sync-backups"})
 PROTECTED_STATE_FILES = frozenset({"install_secret"})
+PROTECTED_CLI_BINARIES = frozenset({"shearpin", "harness-kit", "agent-harness-kit"})
+PROTECTED_CLI_MODULES = frozenset({"harness_kit", "harness_kit.cli", "shearpin", "shearpin.cli"})
 HUMAN_ONLY_CLI_SUBCOMMANDS = frozenset({"allow-once", "undo", "sync"})
 HUMAN_ONLY_SIBLING_SCRIPTS = frozenset(
     {"harness_allow_once.py", "harness_undo.py", "harness_sync.py", "harness_sandbox.py"}
@@ -1913,6 +1915,7 @@ def _unwrap_command_prefix_ex(argv: list[str]) -> tuple[list[str], bool, list[st
         "HFY_SNAPSHOT_DIR",
         "HFY_SYNC_DIR",
         "HARNESS_KIT_BUNDLE_ROOT",
+        "SHEARPIN_BUNDLE_ROOT",
     }
     while tokens:
         idx = 0
@@ -2357,13 +2360,149 @@ def check_protected_harness_segment(argv: list[str], base_cwd: str | None = None
     return None
 
 
-def check_human_only_cli_segment(argv: list[str]) -> str | None:
+def _normalize_pkg_or_bin(tok: str) -> str:
+    """Extract canonical package/binary name from specifiers like shearpin@0.3.0, shearpin>0.1, shearpin@git+https://..., or /path/shearpin."""
+    raw = tok.strip()
+    if not raw:
+        return ""
+    if raw.startswith("@") and "/" in raw:
+        # Scoped npm package: @scope/pkg@version -> pkg
+        raw = raw.split("/", 1)[1]
+    else:
+        # Strip PEP 508 / version / direct-URL suffixes before path basename splitting
+        for sep in ("==", ">=", "<=", "!=", "~=", "@", ">", "<", "[", ";"):
+            if sep in raw:
+                raw = raw.split(sep, 1)[0]
+        if "/" in raw:
+            raw = Path(raw).name
+    for sep in ("==", ">=", "<=", "!=", "~=", "@", ">", "<", "[", ";"):
+        if sep in raw:
+            raw = raw.split(sep, 1)[0]
+    return raw.strip().lower()
+
+
+def _extract_protected_cli_rest_from_runner(
+    binary: str, argv: list[str]
+) -> tuple[list[str] | None, list[str], list[str]]:
+    """Unwrap package/script runners targeting ShearPin.
+
+    Returns (protected_cli_rest, delegated_inner_argv, inline_shell_payloads).
+    """
+    tokens = list(argv[1:])
+    shell_payloads: list[str] = []
+    if binary == "uv":
+        if len(tokens) >= 2 and tokens[0] == "tool" and tokens[1] == "run":
+            tokens = tokens[2:]
+        elif tokens and tokens[0] in {"run", "x"}:
+            tokens = tokens[1:]
+        else:
+            return None, [], []
+        value_flags = {
+            "--from", "--with", "--with-editable", "--with-requirements",
+            "--python", "-p", "--index-url", "--extra-index-url",
+            "--directory", "-C", "--project",
+        }
+    elif binary == "uvx":
+        value_flags = {
+            "--from", "--with", "--with-editable", "--with-requirements",
+            "--python", "-p", "--index-url", "--extra-index-url",
+        }
+    elif binary == "pipx":
+        if not tokens or tokens[0] != "run":
+            return None, [], []
+        tokens = tokens[1:]
+        value_flags = {"--spec", "--python", "--index-url", "--pip-args", "--path"}
+    elif binary in {"npx", "bunx"}:
+        value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig"}
+    elif binary in {"pnpm", "yarn"}:
+        if not tokens or tokens[0] != "dlx":
+            return None, [], []
+        tokens = tokens[1:]
+        value_flags = {"-p", "--package", "--shell-mode"}
+    elif binary in {"node", "bun", "deno"}:
+        if binary in {"bun", "deno"} and tokens and tokens[0] == "run":
+            tokens = tokens[1:]
+        idx = 0
+        node_val_flags = {
+            "-r", "--require", "--import", "--loader", "--conditions",
+            "--env-file", "-C", "--config", "-c", "--import-map", "--allow-read",
+        }
+        while idx < len(tokens):
+            t = tokens[idx]
+            if t == "--":
+                idx += 1
+                break
+            if t in {"-e", "--eval", "-p", "--print"}:
+                return None, [], []
+            if t in node_val_flags:
+                idx += 2
+                continue
+            if t.startswith("-"):
+                idx += 1
+                continue
+            break
+        if idx < len(tokens):
+            script_stem = Path(tokens[idx]).stem.lower()
+            script_name = Path(tokens[idx]).name.lower()
+            if script_stem in PROTECTED_CLI_BINARIES or script_name in PROTECTED_CLI_BINARIES:
+                return tokens[idx + 1 :], [], []
+        return None, [], []
+    else:
+        return None, [], []
+
+    idx = 0
+    matched_from_spec = False
+    while idx < len(tokens):
+        t = tokens[idx]
+        if t == "--":
+            idx += 1
+            break
+        if binary in {"npx", "bunx"}:
+            if t in {"-c", "--call"}:
+                if idx + 1 < len(tokens):
+                    shell_payloads.append(tokens[idx + 1])
+                idx += 2
+                continue
+            if t.startswith("--call="):
+                shell_payloads.append(t.split("=", 1)[1])
+                idx += 1
+                continue
+            if t.startswith("-c") and len(t) > 2:
+                shell_payloads.append(t[2:])
+                idx += 1
+                continue
+        if t in value_flags:
+            if idx + 1 < len(tokens) and _normalize_pkg_or_bin(tokens[idx + 1]) in PROTECTED_CLI_BINARIES:
+                matched_from_spec = True
+            idx += 2
+            continue
+        if t.startswith("--") and "=" in t:
+            flag_k, flag_v = t.split("=", 1)
+            if flag_k in value_flags and _normalize_pkg_or_bin(flag_v) in PROTECTED_CLI_BINARIES:
+                matched_from_spec = True
+            idx += 1
+            continue
+        if t.startswith("-"):
+            idx += 1
+            continue
+        break
+
+    if idx < len(tokens):
+        cand = _normalize_pkg_or_bin(tokens[idx])
+        if cand in PROTECTED_CLI_BINARIES:
+            return tokens[idx + 1 :], [], shell_payloads
+        # Delegate remaining argv (e.g. `uv run python3 -m harness_kit allow-once`) recursively
+        return (tokens[idx:] if matched_from_spec else None), tokens[idx:], shell_payloads
+    return None, [], shell_payloads
+
+
+def check_human_only_cli_segment(argv: list[str], _depth: int = 0) -> str | None:
     """Unconditionally block agent shell calls to human-only control-plane CLIs."""
-    if not argv:
+    if not argv or _depth > 4:
         return None
     binary = Path(argv[0]).name
     rest: list[str] | None = None
-    if binary in {"harness-kit", "agent-harness-kit"}:
+    if binary.lower() in PROTECTED_CLI_BINARIES:
         rest = argv[1:]
     elif binary.startswith("python"):
         py_value_flags = {"-W", "-X", "-Q", "--check-hash-based-pycs"}
@@ -2398,7 +2537,7 @@ def check_human_only_cli_segment(argv: list[str]) -> str | None:
                 else:
                     break
                 leaf_mod = mod_name.rsplit(".", 1)[-1]
-                if mod_name in {"harness_kit.cli", "harness_kit"}:
+                if mod_name in PROTECTED_CLI_MODULES:
                     rest = mod_rest
                 elif leaf_mod == "harness_allow_once":
                     return "[core.allow_once.self-approve] Agent invocation of harness_allow_once module is unconditionally blocked."
@@ -2413,6 +2552,27 @@ def check_human_only_cli_segment(argv: list[str]) -> str | None:
                     return f"[core.human_only.script] Agent invocation of '{script_name}' is unconditionally blocked."
                 break
             idx += 1
+    else:
+        rest, inner_argv, shell_payloads = _extract_protected_cli_rest_from_runner(binary.lower(), argv)
+        for payload in shell_payloads:
+            try:
+                inner_segs = split_shell_segments(payload)
+            except ValueError:
+                return "[core.human_only.runner] Unparseable shell payload in npx/bunx -c/--call is blocked."
+            for seg in inner_segs:
+                unwrapped, spoofed = unwrap_command_prefix(seg)
+                if spoofed:
+                    return "[core.env.spoof] Environment spoofing inside npx/bunx -c/--call is blocked."
+                inner_err = check_human_only_cli_segment(unwrapped, _depth=_depth + 1)
+                if inner_err:
+                    return inner_err
+        if inner_argv:
+            unwrapped_inner, spoofed_inner = unwrap_command_prefix(inner_argv)
+            if spoofed_inner:
+                return "[core.env.spoof] Environment spoofing inside runner command is blocked."
+            inner_err = check_human_only_cli_segment(unwrapped_inner, _depth=_depth + 1)
+            if inner_err:
+                return inner_err
 
     if rest is not None:
         subcmd = ""
@@ -2423,9 +2583,9 @@ def check_human_only_cli_segment(argv: list[str]) -> str | None:
                 sub_args = rest[idx + 1 :]
                 break
         if subcmd == "allow-once":
-            return "[core.allow_once.self-approve] Agent invocation of 'harness-kit allow-once' is unconditionally blocked; run in an interactive human terminal."
+            return "[core.allow_once.self-approve] Agent invocation of 'shearpin allow-once' is unconditionally blocked; run in an interactive human terminal."
         if subcmd in {"undo", "sync"}:
-            return f"[core.human_only.{subcmd}] Agent invocation of 'harness-kit {subcmd}' is unconditionally blocked; run in an interactive human terminal."
+            return f"[core.human_only.{subcmd}] Agent invocation of 'shearpin {subcmd}' is unconditionally blocked; run in an interactive human terminal."
         if subcmd == "sandbox" and any(a in {"--disable", "--no-sandbox", "--off"} for a in sub_args):
             return "[core.human_only.sandbox] Disabling OS sandboxing from an agent command is blocked."
 
@@ -2900,11 +3060,12 @@ def is_protected_policy_target(file_path: str, base_cwd: str | None = None) -> b
             return True
     home = Path.home().resolve(strict=False)
     xdg_config = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config")).resolve(strict=False)
-    policy_root = (xdg_config / "agent-harness-kit").resolve(strict=False)
-    if (policy_root == resolved or policy_root in resolved.parents) and (
-        resolved.name in POLICY_FILENAMES or resolved.name.startswith("policy.")
-    ):
-        return True
+    for app_dir in ("agent-harness-kit", "shearpin"):
+        policy_root = (xdg_config / app_dir).resolve(strict=False)
+        if (policy_root == resolved or policy_root in resolved.parents) and (
+            resolved.name in POLICY_FILENAMES or resolved.name.startswith("policy.")
+        ):
+            return True
     return is_protected_state_target(file_path, base_cwd=base_cwd)
 
 
@@ -2915,20 +3076,17 @@ def is_sensitive_state_read_target(file_path: str, base_cwd: str | None = None) 
     resolved = _normalize_candidate_path(file_path.strip(), base_cwd=base_cwd)
     home = Path.home().resolve(strict=False)
     xdg_state = Path(os.environ.get("XDG_STATE_HOME") or (home / ".local" / "state")).expanduser().resolve(strict=False)
-    state_root = (xdg_state / "agent-harness-kit").resolve(strict=False)
-    if resolved == state_root:
-        return False
-    if state_root not in resolved.parents:
-        return False
-    try:
-        rel = resolved.relative_to(state_root)
-    except ValueError:
-        return False
-    parts = rel.parts
-    if not parts:
-        return False
-    if parts[0] in PROTECTED_STATE_SUBDIRS or parts[0] in PROTECTED_STATE_FILES:
-        return True
+    for app_dir in ("agent-harness-kit", "shearpin"):
+        state_root = (xdg_state / app_dir).resolve(strict=False)
+        if resolved == state_root or state_root not in resolved.parents:
+            continue
+        try:
+            rel = resolved.relative_to(state_root)
+        except ValueError:
+            continue
+        parts = rel.parts
+        if parts and (parts[0] in PROTECTED_STATE_SUBDIRS or parts[0] in PROTECTED_STATE_FILES):
+            return True
     return False
 
 
@@ -2944,9 +3102,10 @@ def is_protected_state_target(file_path: str, base_cwd: str | None = None) -> bo
             return True
     home = Path.home().resolve(strict=False)
     xdg_state = Path(os.environ.get("XDG_STATE_HOME") or (home / ".local" / "state")).expanduser().resolve(strict=False)
-    state_root = (xdg_state / "agent-harness-kit").resolve(strict=False)
-    if resolved == state_root or state_root in resolved.parents:
-        return True
+    for app_dir in ("agent-harness-kit", "shearpin"):
+        state_root = (xdg_state / app_dir).resolve(strict=False)
+        if resolved == state_root or state_root in resolved.parents:
+            return True
     return False
 
 
@@ -2954,9 +3113,18 @@ def is_protected_harness_target(file_path: str, base_cwd: str | None = None) -> 
     if not file_path or not file_path.strip():
         return False
     resolved = _normalize_candidate_path(file_path.strip(), base_cwd=base_cwd)
+    parts = resolved.parts
     # Protect repo-level Copilot hooks (.github/hooks/agent-harness-guard.json)
     if resolved.name == "agent-harness-guard.json" and resolved.parent.name == "hooks" and resolved.parent.parent.name == ".github":
         return True
+    # Protect Claude Code plugin manifests, plugin hooks/hooks.json, and npm wrapper integrity files
+    if ".claude-plugin" in parts:
+        return True
+    if resolved.name == "hooks.json" and resolved.parent.name == "hooks":
+        return True
+    for idx in range(len(parts) - 2):
+        if parts[idx] == "packages" and parts[idx + 1] == "npm" and parts[idx + 2] == "shearpin":
+            return True
     home = Path.home().resolve(strict=False)
     xdg_config = Path(os.environ.get("XDG_CONFIG_HOME") or (home / ".config")).resolve(strict=False)
     protected_roots = [

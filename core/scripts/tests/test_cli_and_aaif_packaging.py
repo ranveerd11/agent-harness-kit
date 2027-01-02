@@ -41,9 +41,9 @@ class TestHarnessKitCLI:
         from harness_kit import __version__
 
         pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        assert 'name = "agent-harness-kit"' in pyproject_txt
+        assert 'name = "shearpin"' in pyproject_txt
+        assert 'shearpin = "harness_kit.cli:main"' in pyproject_txt
         assert 'harness-kit = "harness_kit.cli:main"' in pyproject_txt
-        assert 'agent-harness-kit = "harness_kit.cli:main"' in pyproject_txt
 
         p = subprocess.run(
             [sys.executable, "-m", "harness_kit.cli", "--version"],
@@ -180,10 +180,11 @@ class TestAAIFSkillAndPackagingParity:
             assert chk.returncode != 0, "packages/fail-closed-agent-guard/ must not be gitignored"
 
     def test_homebrew_formula_and_readme_docs_hygiene(self):
-        formula = REPO_ROOT / "packaging" / "homebrew" / "agent-harness-kit.rb"
+        formula = REPO_ROOT / "packaging" / "homebrew" / "shearpin.rb"
         assert formula.is_file()
         f_txt = formula.read_text(encoding="utf-8")
-        assert "class AgentHarnessKit < Formula" in f_txt
+        assert "class Shearpin < Formula" in f_txt
+        assert "shearpin" in f_txt
         assert "harness-kit" in f_txt
         assert "test do" in f_txt
 
@@ -191,6 +192,6 @@ class TestAAIFSkillAndPackagingParity:
         assert "\u2014" not in readme, "README.md must not contain Unicode em-dashes"
         assert "docs/policy.md" in readme and (REPO_ROOT / "docs/policy.md").is_file()
         assert "docs/harnesses.md" in readme and (REPO_ROOT / "docs/harnesses.md").is_file()
-        assert "uvx agent-harness-kit" in readme
+        assert "uvx shearpin" in readme
         assert "grok-build" in readme
         assert "copilot" in readme

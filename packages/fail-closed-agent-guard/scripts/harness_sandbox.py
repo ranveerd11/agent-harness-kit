@@ -166,6 +166,8 @@ def build_profile(
         denied.append(str((home / rel).resolve(strict=False)))
     denied.append(str((xdg_state / "agent-harness-kit").resolve(strict=False)))
     denied.append(str((xdg_cfg / "agent-harness-kit").resolve(strict=False)))
+    denied.append(str((xdg_state / "shearpin").resolve(strict=False)))
+    denied.append(str((xdg_cfg / "shearpin").resolve(strict=False)))
 
     harness_root = os.environ.get("HARNESS_ROOT", "").strip()
     if harness_root:

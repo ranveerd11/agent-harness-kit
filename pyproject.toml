@@ -3,17 +3,23 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
-name = "agent-harness-kit"
+name = "shearpin"
 dynamic = ["version"]
-description = "Reproducible, cross-platform 4-tier engineering harness and fail-closed safety guardrails for AI coding agents."
+description = "ShearPin: fail-closed runtime firewall, OS sandbox, and tamper-evident audit plane for AI coding agents."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/ranveerd11/shearpin"
+Repository = "https://github.com/ranveerd11/shearpin"
+Issues = "https://github.com/ranveerd11/shearpin/issues"
+Changelog = "https://github.com/ranveerd11/shearpin/blob/main/CHANGELOG.md"
+
 [project.scripts]
+shearpin = "harness_kit.cli:main"
 harness-kit = "harness_kit.cli:main"
-agent-harness-kit = "harness_kit.cli:main"
 
 [project.optional-dependencies]
 dev = [

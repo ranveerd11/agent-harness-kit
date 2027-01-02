@@ -1,4 +1,4 @@
-name: "Agent Harness Kit Compliance Check"
+name: "ShearPin Compliance Check"
 description: "Verify AGENTS.md baseline, repo-local harness policy validity, commit attribution hygiene, and untrusted-repo security scan in CI."
 inputs:
   path:
@@ -6,7 +6,7 @@ inputs:
     required: false
     default: "."
   fail-on:
-    description: "Minimum severity for harness-kit scan failure (critical, high, medium)"
+    description: "Minimum severity for shearpin scan failure (critical, high, medium)"
     required: false
     default: "high"
   require-agents-md:
@@ -41,12 +41,12 @@ runs:
         TARGET_DIR: ${{ inputs.path }}
       run: |
         if [[ ! -f "$TARGET_DIR/AGENTS.md" ]]; then
-          echo "::error::Missing required AGENTS.md at $TARGET_DIR/AGENTS.md. Run 'harness-kit init-repo' to bootstrap."
+          echo "::error::Missing required AGENTS.md at $TARGET_DIR/AGENTS.md. Run 'shearpin init-repo' to bootstrap."
           exit 1
         fi
         echo "AGENTS.md present at $TARGET_DIR/AGENTS.md"
 
-    - name: Run harness-kit scan (rogue hooks, shadow MCPs, prompt injection, install scripts)
+    - name: Run shearpin scan (rogue hooks, shadow MCPs, prompt injection, install scripts)
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}

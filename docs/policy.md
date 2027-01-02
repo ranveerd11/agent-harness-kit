@@ -6,7 +6,7 @@
 
 - **Global policy**:
   - Explicit override: `HFY_POLICY_FILE=/path/to/policy.yaml` (if set and missing or invalid, the guard fails closed).
-  - Default location: `${XDG_CONFIG_HOME:-~/.config}/agent-harness-kit/` containing **at most one** of `policy.yaml`, `policy.yml`, `policy.toml`, or `policy.json`.
+  - Default location (`v0.3.x`): `${XDG_CONFIG_HOME:-~/.config}/agent-harness-kit/` (kept as the single authoritative directory in `v0.3.0` to avoid dual-read shadowing; ShearPin self-protection blocks agent writes to both `agent-harness-kit` and `shearpin` XDG directories) containing **at most one** of `policy.yaml`, `policy.yml`, `policy.toml`, or `policy.json`.
   - Multiple candidate files in the same directory fail closed to prevent silent shadowing.
 - **Repo-local policy**:
   - Searches from `cwd` up to the nearest `.git` boundary (directory or worktree file) for `.harness-policy.{yaml,yml,toml,json}` (if outside a Git repo, checks `cwd` only).
@@ -89,8 +89,8 @@ allow_safe_exceptions:
 3. **Bounded Input & Self-Protection**:
    - Policy files must be regular files (`<= 64 KB`), with `<= 100` rules per list, regex length `<= 200` chars, and nested-quantifier ReDoS rejection. Command segments exceeding `8 KB` when command policy rules are active fail closed rather than silently truncating.
    - Path rules (`deny.paths`, `ask.paths`) are enforced on file Read/Write tools, MCP path arguments, shell redirection targets, and shell read/mutate binary operands.
-   - Global policy files, `HFY_POLICY_FILE`, repo-local `.harness-policy.*` files, and `${XDG_STATE_HOME:-~/.local/state}/agent-harness-kit/` (`audit.jsonl` and `sessions/`) are unconditionally protected from agent writes, deletes, moves, and redirections (even when `HFY_ALLOW_HARNESS_EDIT=1`).
-   - Inline `HFY_POLICY_FILE=`, `HFY_AUDIT_*`, `HFY_SESSION_ID=`, `HFY_STATE_DIR=`, `XDG_CONFIG_HOME=`, `XDG_STATE_HOME=`, and `PYTHONSTARTUP=` overrides inside shell commands are blocked.
+   - Global policy files, `HFY_POLICY_FILE`, repo-local `.harness-policy.*` files, and `${XDG_STATE_HOME:-~/.local/state}/{agent-harness-kit,shearpin}/` (`audit.jsonl` and `sessions/`) are unconditionally protected from agent writes, deletes, moves, and redirections (even when `HFY_ALLOW_HARNESS_EDIT=1`).
+   - Inline `HFY_POLICY_FILE=`, `HFY_AUDIT_*`, `HFY_SESSION_ID=`, `HFY_STATE_DIR=`, `XDG_CONFIG_HOME=`, `XDG_STATE_HOME=`, `SHEARPIN_BUNDLE_ROOT=`, `HARNESS_KIT_BUNDLE_ROOT=`, and `PYTHONSTARTUP=` overrides inside shell commands are blocked.
 
 ## Manual Recovery
 

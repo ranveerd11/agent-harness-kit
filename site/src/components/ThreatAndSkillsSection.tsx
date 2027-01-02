@@ -6,6 +6,8 @@ import { KNOWN_LIMITATIONS, THREAT_MODEL_ROWS } from '../data/showcaseContent';
 type ReferenceTab = 'threats' | 'limitations' | 'skills';
 
 const CATEGORIES = [
+  'Core (default)',
+  'Optional (--with-workflow-skills)',
   'Workflow & Audit',
   'Architecture & Systems',
   'Testing & QA',
@@ -16,18 +18,28 @@ const CATEGORIES = [
 export function ThreatAndSkillsSection() {
   const baseId = useId();
   const [activeTab, setActiveTab] = useState<ReferenceTab>('threats');
-  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('Workflow & Audit');
+  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('Core (default)');
   const [query, setQuery] = useState<string>('');
 
   const filteredSkills = useMemo(() => {
     const q = query.trim().toLowerCase();
     return CORE_SKILLS.filter((skill) => {
-      if (category !== 'All' && skill.category !== category) return false;
+      if (category === 'Core (default)' && skill.tier !== 'core') return false;
+      if (category === 'Optional (--with-workflow-skills)' && skill.tier !== 'optional') return false;
+      if (
+        category !== 'All' &&
+        category !== 'Core (default)' &&
+        category !== 'Optional (--with-workflow-skills)' &&
+        skill.category !== category
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         skill.slug.toLowerCase().includes(q) ||
         skill.summary.toLowerCase().includes(q) ||
-        skill.category.toLowerCase().includes(q)
+        skill.category.toLowerCase().includes(q) ||
+        skill.tier.toLowerCase().includes(q)
       );
     });
   }, [category, query]);
@@ -48,7 +60,10 @@ export function ThreatAndSkillsSection() {
     <section id="threat-skills" className="section section--alt">
       <div className="container">
         <div className="section__head">
-          <h2>Threat model and {REPO_STATS.skillCount} included skills</h2>
+          <h2>
+            Threat model, {REPO_STATS.coreSkillCount} core security skills &amp;{' '}
+            {REPO_STATS.optionalSkillCount} optional workflow skills
+          </h2>
           <p>
             Defense-in-depth names both what is mechanically blocked and what remains the job of OS
             sandboxes and remote branch protection.
@@ -190,7 +205,9 @@ export function ThreatAndSkillsSection() {
                 <article key={skill.slug} className="skill-item">
                   <div className="skill-item__head">
                     <strong className="mono">{skill.slug}</strong>
-                    <span className="skill-item__cat">{skill.category}</span>
+                    <span className="skill-item__cat">
+                      {skill.tier === 'core' ? 'Core' : 'Optional'} | {skill.category}
+                    </span>
                   </div>
                   <p style={{ fontSize: 'var(--text-small)' }}>
                     {skill.summary.length > 96

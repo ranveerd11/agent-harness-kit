@@ -77,7 +77,7 @@ export function Navbar() {
       <div className="container site-nav__inner">
         <a href="#top" className="site-nav__brand">
           <ShieldCheck size={20} strokeWidth={1.75} aria-hidden="true" />
-          <span>agent-harness-kit</span>
+          <span>ShearPin</span>
         </a>
 
         <nav aria-label="Primary sections">
@@ -115,7 +115,7 @@ export function Navbar() {
             )}
           </button>
           <a href="#provision" className="btn btn--primary btn--compact">
-            Install kit
+            Install ShearPin
           </a>
         </div>
       </div>

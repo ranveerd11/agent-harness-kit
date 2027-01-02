@@ -1,8 +1,8 @@
 {
-  "name": "agent-harness-kit",
-  "short_name": "harness-kit",
-  "description": "Deterministic fail-closed safety guards, declarative policies, secret scrubbing, and 4-tier orchestration for AI coding agents.",
-  "start_url": "/agent-harness-kit/",
+  "name": "ShearPin",
+  "short_name": "shearpin",
+  "description": "Fail-closed runtime firewall, OS sandbox, Domain Security Packs, and tamper-evident audit plane for AI coding agents.",
+  "start_url": "/shearpin/",
   "display": "browser",
   "background_color": "#f5f3ef",
   "theme_color": "#201d1b",

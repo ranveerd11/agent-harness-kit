@@ -1,6 +1,6 @@
 # Harness Configuration & Control-Plane Adapter Contract
 
-`agent-harness-kit` normalizes tool-call payloads into a single `ToolCall` contract inside `core/scripts/global-harness-guard.py` (using explicit `--protocol <name>` flags in every installed hook wrapper) and provides fail-open `PostToolUse` secret redaction in `core/scripts/post-tool-secret-scrubber.py`.
+**ShearPin** (`shearpin`, compat alias `harness-kit`) normalizes tool-call payloads into a single `ToolCall` contract inside `core/scripts/global-harness-guard.py` (using explicit `--protocol <name>` flags in every installed hook wrapper) and provides fail-open `PostToolUse` secret redaction in `core/scripts/post-tool-secret-scrubber.py`. Claude Code users may also install natively via `.claude-plugin/` (`/plugin marketplace add ranveerd11/shearpin` + `/plugin install shearpin@shearpin`) instead of running `shearpin install --target claude-code`.
 
 ## Control-Plane Adapter Contract (7 Targets)
 

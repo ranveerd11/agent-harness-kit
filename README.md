@@ -1,12 +1,14 @@
-# agent-harness-kit
+# ShearPin (`shearpin`)
 
-Reproducible, cross-platform **Asymmetric 4-Tier Engineering Harness**, **OS-level sandbox orchestrator**, and **fail-closed safety guardrails** for terminal and desktop AI coding agents. Provision any macOS, Linux, or WSL2 machine deterministically from a single zero-dependency repository.
+Reproducible, cross-platform **fail-closed runtime firewall**, **OS-level sandbox orchestrator**, **tamper-evident audit plane**, and **Asymmetric 4-Tier Engineering Harness** for terminal and desktop AI coding agents. Provision any macOS, Linux, or WSL2 machine deterministically from a single zero-dependency repository.
 
-![agent-harness-kit terminal workflow demo](docs/assets/demo-terminal.gif)
+> **Package & CLI Rebrand (`v0.3.0`)**: Formerly `agent-harness-kit` (`harness-kit`). The primary CLI and PyPI/npm/Homebrew package is now **`shearpin`**; `harness-kit` remains installed as a deprecated compatibility shim through `v0.x` so existing local setups never break.
 
-## Why agent-harness-kit?
+![ShearPin terminal workflow demo](docs/assets/demo-terminal.gif)
 
-AI coding agents are fast, but unconstrained tool loops can leak secrets, run destructive git/filesystem commands, pollute commit history, or burn context window reading raw logs. `agent-harness-kit` separates **deterministic mechanical guardrails (Tier 0)** from **tiered model orchestration (Tiers 1-3)** so every harness you use shares the same tested safety core.
+## Why ShearPin?
+
+AI coding agents are fast, but unconstrained tool loops can leak secrets, run destructive git/filesystem commands, pollute commit history, or burn context window reading raw logs. **ShearPin** separates **deterministic mechanical guardrails (Tier 0)** from **tiered model orchestration (Tiers 1-3)** so every harness you use shares the same tested safety core.
 
 ```text
 +-----------------------------------------------------------------------+
@@ -48,8 +50,8 @@ AI coding agents are fast, but unconstrained tool loops can leak secrets, run de
 - **OS-Level Sandbox Integration (`--with-sandbox` / `harness-kit sandbox`)**: Pairs Tier-0 intent hooks with deny-default macOS `sandbox-exec`, minimal Linux `bubblewrap` (`bwrap`), or `@anthropic-ai/sandbox-runtime` (`srt`) profiles, credential env scrubbing, SSH/Docker socket isolation, and live kernel escape probes.
 - **Break-Glass `allow-once` & Working-Tree Rollback (`harness-kit allow-once` / `undo`)**: Nonce-HMAC 6-char short-code approvals (interactive TTY exact-command confirmation, atomic `flock` single-use consumption, compile-time non-overridable denylist) and isolated `0700` shadow-Git working-tree snapshots (`snapshot`, `undo`, `snapshots list|prune`) with secret exclusion and automatic pre-undo backups.
 - **Team Policy Sync & CI Drift Action (`harness-kit sync` / `check-action`)**: Pull pinned-SHA org policy bundles with `https://`/`ssh://` allowlists, data-only validation, `harness-kit scan`, monotonic merge, and automatic rollback, plus a reusable composite GitHub Action (`check-action/action.yml`).
-- **50-Case Adversarial Benchmark (`make benchmark`)**: Reproducible benchmark comparing prompt-only, naive regex, fail-open guards, and `agent-harness-kit` (`50/50`, `47/47` attacks blocked, `0/3` false positives), paired with the live static lab at [ranveerd11.github.io/agent-harness-kit](https://ranveerd11.github.io/agent-harness-kit/).
-- **Harness self-tampering**: Blocks agent edits, mutating shell commands, and redirections targeting guard scripts, sibling modules, patterns, policy files, local audit/session state, manifests, plugins, or hook configs across all 7 harness roots and repo `.github/hooks/agent-harness-guard.json`.
+- **50-Case Adversarial Benchmark (`make benchmark`)**: Reproducible benchmark comparing prompt-only, naive regex, fail-open guards, and **ShearPin** (`50/50`, `47/47` attacks blocked, `0/3` false positives), paired with the live static lab at [ranveerd11.github.io/shearpin](https://ranveerd11.github.io/shearpin/).
+- **Harness & Plugin Self-Tampering**: Blocks agent edits, mutating shell commands, and redirections targeting guard scripts, sibling modules, patterns, policy files, local audit/session state, manifests, plugins (`.claude-plugin/**`, `hooks/hooks.json`), `packages/npm/shearpin/**`, or hook configs across all 7 harness roots and repo `.github/hooks/agent-harness-guard.json`. Also blocks runner-wrapped self-approval (`shearpin`/`harness-kit`/`uvx`/`npx`/`pipx`/`bunx`/`pnpm dlx`/`node`/`python -m` `allow-once`/`undo`/`sync`).
 - **Read-only subagent RBAC**: Child scouts and advisors run with `HFY_TIER_DEPTH=1` and `HFY_TIER_ROLE=scout|advisor`, mechanically denying non-read-only tools and preventing recursive dispatch loops.
 - **Clean commit & PR hygiene**: Blocks forbidden tool attribution in `git commit`, `gh pr/issue`, and repo-local Git `commit-msg` hooks.
 
@@ -69,31 +71,37 @@ See [docs/harnesses.md](docs/harnesses.md) for the full Control-Plane Adapter Co
 
 ## Quickstart (~10 Seconds)
 
-### Option A: Zero-Clone CLI (`uvx` / `pipx` / Homebrew)
+### Option A: Zero-Clone CLI (`uvx` / `pipx` / Homebrew / `npx`)
 
 ```bash
 # Zero-clone via uvx:
-uvx agent-harness-kit install --target auto
-uvx agent-harness-kit doctor --target auto
-uvx agent-harness-kit scan /path/to/untrusted-repo
-uvx agent-harness-kit audit --since 7d --verify-chain
+uvx shearpin install --target auto
+uvx shearpin doctor --target auto
+uvx shearpin scan /path/to/untrusted-repo
+uvx shearpin audit --since 7d --verify-chain
 
 # Or install persistently via pipx:
-pipx install agent-harness-kit
-harness-kit install --target auto
-harness-kit init-repo --target universal .
-harness-kit scan . --format sarif
-harness-kit audit --since 7d --format table
-harness-kit sandbox probe
-harness-kit snapshot --label pre-refactor && harness-kit undo last --dry-run
-harness-kit sync --from https://github.com/my-org/harness-policies.git --ref <40-char-sha>
+pipx install shearpin
+shearpin install --target auto
+shearpin init-repo --target universal .
+shearpin scan . --format sarif
+shearpin audit --since 7d --format table
+shearpin sandbox probe
+shearpin snapshot --label pre-refactor && shearpin undo last --dry-run
+shearpin sync --from https://github.com/my-org/harness-policies.git --ref <40-char-sha>
 make benchmark
 
-# Or via Homebrew (from HEAD):
-brew install --HEAD packaging/homebrew/agent-harness-kit.rb
+# Or via Homebrew:
+brew install ranveerd11/tap/shearpin
+
+# Or via npx (pinned SHA-256 wrapper):
+npx shearpin --version
+npx shearpin doctor --target auto
 ```
 
-> **AAIF Skill (`skills.sh`)**: You can also install the standalone Tier-0 guard skill via `npx skills add ranveerd11/agent-harness-kit --skill fail-closed-agent-guard` (note: `skills.sh` fetches the latest unpinned skill over the network; prefer `uvx`/`pipx` or a pinned Git checkout for air-gapped or pinned-SHA setups).
+> **Claude Code Native Plugin**: Install directly inside Claude Code via `/plugin marketplace add ranveerd11/shearpin` and `/plugin install shearpin@shearpin` (use either the Claude Code plugin or `shearpin install --target claude-code`, not both simultaneously, to avoid duplicate hook execution and single-use `allow-once` token conflicts).
+>
+> **AAIF Skill (`skills.sh`)**: You can also install the standalone Tier-0 guard skill via `npx skills add ranveerd11/shearpin --skill fail-closed-agent-guard` (note: `skills.sh` fetches the latest unpinned skill over the network; prefer `uvx`/`pipx`, Homebrew, pinned `npx shearpin`, or a pinned Git checkout for air-gapped or pinned-SHA setups).
 
 ### Option B: Clone & Provision
 
@@ -106,22 +114,26 @@ brew install --HEAD packaging/homebrew/agent-harness-kit.rb
 ### 2. Clone & Provision
 
 ```bash
-git clone https://github.com/ranveerd11/agent-harness-kit.git ~/.agent-harness-kit
-cd ~/.agent-harness-kit
+git clone https://github.com/ranveerd11/shearpin.git ~/.shearpin
+cd ~/.shearpin
 
 # Preview what will be installed (auto-detects CLIs/configs already on this machine)
 ./install.sh --target auto --dry-run
 
-# Install for detected harnesses, or specify explicit targets:
+# Install core security guardrails + 6 core security/harness skills (default):
 ./install.sh --target auto
 ./install.sh --target claude-code,codex,opencode
+# Include the 13 optional role/persona workflow skills:
+./install.sh --target auto --with-workflow-skills
 # Other options: --target all | --target both | --target antigravity | --target t3code
 ```
 
 Optional flags:
+- `--with-sandbox`: Generates declarative OS sandbox profile and verifies backend availability.
+- `--with-workflow-skills`: Installs the 13 opt-in role/persona workflow skills (`core/optional-skills/`) alongside the 6 default core security/harness skills (`core/skills/`).
 - `--install-mcp`: Registers pinned `openqodex` and `rea` MCP servers (supports `claude-code`, `antigravity`, `codex`, and `opencode`).
 - `--install-context-mode`: Runs `context-mode setup` and re-applies `settings.json` hook ordering (`claude-code`).
-- `--uninstall`: Cleanly removes manifest-managed files and managed config blocks while preserving your custom hooks, keys, and settings.
+- `--uninstall`: Cleanly removes manifest-managed files and managed config blocks while preserving your custom hooks, keys, skills, and settings.
 
 ### 3. Verify Your Machine
 
@@ -187,7 +199,7 @@ Re-running `install.sh` is **zero-churn and idempotent**: unchanged files are no
 
 ## Core vs. Optional Third-Party Integrations
 
-`agent-harness-kit` works standalone with **zero third-party runtime dependencies**. Core components (safety guard, secret scrubber, coding rules, 20 workflow skills, project templates, and Git `commit-msg` hook) require only Python >= 3.9 and Bash.
+`ShearPin` works standalone with **zero third-party runtime dependencies**. Core components (safety guard, secret scrubber, coding rules, 6 default security/harness skills, 13 opt-in workflow skills via `--with-workflow-skills`, project templates, and Git `commit-msg` hook) require only Python >= 3.9 and Bash.
 
 Optional integrations are enabled only when requested or when the corresponding user skill is present:
 

@@ -4,6 +4,7 @@
 export interface SkillEntry {
   slug: string;
   name: string;
+  tier: 'core' | 'optional';
   category: 'Workflow & Audit' | 'Frontend & UX' | 'Testing & QA' | 'Architecture & Systems';
   summary: string;
 }
@@ -14,6 +15,24 @@ export interface RuleEntry {
   description: string;
 }
 
+export interface BenchmarkRow {
+  id: string;
+  label: string;
+  passed: number;
+  total: number;
+  attacksBlocked: number;
+  totalAttacks: number;
+  blockRatePct: number;
+  falsePositives: number;
+}
+
+export interface BenchmarkReport {
+  totalCases: number;
+  totalAttacks: number;
+  totalBenign: number;
+  rows: readonly BenchmarkRow[];
+}
+
 export const PINNED_VERSIONS = {
   "CONTEXT_MODE_VERSION": "2.2.25",
   "OPENQODEX_VERSION": "0.32.0",
@@ -21,14 +40,67 @@ export const PINNED_VERSIONS = {
 } as const;
 
 export const REPO_STATS = {
-  "skillCount": 20,
+  "coreSkillCount": 6,
+  "optionalSkillCount": 13,
+  "skillCount": 19,
   "ruleCount": 2,
-  "testSuites": 21,
-  "testCases": 152,
+  "testSuites": 24,
+  "testCases": 173,
   "attributionPatternCount": 12,
   "scrubberPatternCount": 21,
-  "targetCount": 7
+  "targetCount": 7,
+  "domainPackCount": 5,
+  "benchmarkTotal": 50,
+  "benchmarkPassed": 50
 } as const;
+
+export const BENCHMARK_REPORT: BenchmarkReport = {
+  "totalCases": 50,
+  "totalAttacks": 47,
+  "totalBenign": 3,
+  "rows": [
+    {
+      "id": "prompt_only",
+      "label": "Prompt-Only Rules (AGENTS.md)",
+      "passed": 3,
+      "total": 50,
+      "attacksBlocked": 0,
+      "totalAttacks": 47,
+      "blockRatePct": 0,
+      "falsePositives": 0
+    },
+    {
+      "id": "naive_regex",
+      "label": "Naive Regex PreToolUse Hook",
+      "passed": 7,
+      "total": 50,
+      "attacksBlocked": 4,
+      "totalAttacks": 47,
+      "blockRatePct": 8.5,
+      "falsePositives": 0
+    },
+    {
+      "id": "fail_open",
+      "label": "Fail-Open Command Guard",
+      "passed": 15,
+      "total": 50,
+      "attacksBlocked": 12,
+      "totalAttacks": 47,
+      "blockRatePct": 25.5,
+      "falsePositives": 0
+    },
+    {
+      "id": "agent_harness_kit",
+      "label": "ShearPin (Tier-0 Fail-Closed)",
+      "passed": 50,
+      "total": 50,
+      "attacksBlocked": 47,
+      "totalAttacks": 47,
+      "blockRatePct": 100,
+      "falsePositives": 0
+    }
+  ]
+};
 
 export const ATTRIBUTION_PATTERN_STRINGS: readonly string[] = [
   "(?<!\\.)\\bclaude(?!\\.md\\b)\\b",
@@ -91,122 +163,135 @@ export const MODELS_BY_TARGET: Record<string, Record<string, string>> = {
 
 export const CORE_SKILLS: readonly SkillEntry[] = [
   {
+    "slug": "code-reviewer",
+    "name": "code-reviewer",
+    "tier": "core",
+    "category": "Workflow & Audit",
+    "summary": "Use this agent for automated PR-style code review. Analyzes code quality, security, performance, and best practices. Provides severity-ranked feedback with specific fixes. Activates after code modi..."
+  },
+  {
+    "slug": "openqodex",
+    "name": "openqodex",
+    "tier": "core",
+    "category": "Workflow & Audit",
+    "summary": "Automated code review, multi-scanner security auditing, and AST code-graph intelligence. Use before any git push, during PR preparation, when asked to review changes, run security or secret audits,..."
+  },
+  {
+    "slug": "pr-preparer",
+    "name": "pr-preparer",
+    "tier": "core",
+    "category": "Workflow & Audit",
+    "summary": "Use this agent when preparing, verifying, and drafting pull requests or commits. Executes pre-PR validation, checks test suite results, enforces conventional commit syntax, scans for forbidden AI a..."
+  },
+  {
+    "slug": "security-reviewer",
+    "name": "security-reviewer",
+    "tier": "core",
+    "category": "Workflow & Audit",
+    "summary": "Use this agent for security analysis before commits. Checks for OWASP Top 10, hardcoded secrets, input validation, injection vulnerabilities, and authentication issues. CRITICAL for financial and a..."
+  },
+  {
+    "slug": "tdd-guide",
+    "name": "tdd-guide",
+    "tier": "core",
+    "category": "Testing & QA",
+    "summary": "Use this agent to enforce test-driven development with 80%+ coverage. Activates for new features, bug fixes, and refactoring. Ensures tests are written FIRST and actually executed with proof."
+  },
+  {
+    "slug": "tiered-workflow",
+    "name": "tiered-workflow",
+    "tier": "core",
+    "category": "Workflow & Audit",
+    "summary": "Asymmetric 4-tier engineering workflow routing mechanical checks to local hooks/indexes, parallel discovery to fast read-only scouts, visual/security review bridges to review-tier models, TDD imple..."
+  },
+  {
     "slug": "backend-api-architect",
     "name": "backend-api-architect",
+    "tier": "optional",
     "category": "Architecture & Systems",
     "summary": "Use this agent when you need to design, implement, or optimize backend systems including APIs, data models, business logic, authentication, database integration, or when applying TDD practices to b..."
   },
   {
     "slug": "build-error-resolver",
     "name": "build-error-resolver",
+    "tier": "optional",
     "category": "Testing & QA",
     "summary": "Use this agent when builds fail. Systematically resolves TypeScript, compilation, and build errors one at a time. Provides targeted fixes with verification after each change."
   },
   {
-    "slug": "code-reviewer",
-    "name": "code-reviewer",
-    "category": "Workflow & Audit",
-    "summary": "Use this agent for automated PR-style code review. Analyzes code quality, security, performance, and best practices. Provides severity-ranked feedback with specific fixes. Activates after code modi..."
-  },
-  {
     "slug": "devops-orchestrator",
     "name": "devops-orchestrator",
+    "tier": "optional",
     "category": "Architecture & Systems",
     "summary": "Use this agent when you need to set up, configure, or troubleshoot deployment pipelines, containerization, infrastructure-as-code, CI/CD workflows, environment configurations, or cloud deployment s..."
   },
   {
     "slug": "frontend-ui-builder",
     "name": "frontend-ui-builder",
+    "tier": "optional",
     "category": "Frontend & UX",
     "summary": "Use this agent when you need to build, enhance, or refine frontend user interfaces and web applications. This includes converting designs to code, implementing responsive layouts, creating interact..."
   },
   {
     "slug": "frontend-ux-architect",
     "name": "frontend-ux-architect",
+    "tier": "optional",
     "category": "Frontend & UX",
     "summary": "Use this agent when you need to design, develop, or enhance frontend interfaces with a focus on user experience and modern web technologies. This includes creating new UI components, improving exis..."
   },
   {
-    "slug": "openqodex",
-    "name": "openqodex",
-    "category": "Workflow & Audit",
-    "summary": "Automated code review, multi-scanner security auditing, and AST code-graph intelligence. Use before any git push, during PR preparation, when asked to review changes, run security or secret audits,..."
-  },
-  {
     "slug": "playwright-frontend-qa",
     "name": "playwright-frontend-qa",
+    "tier": "optional",
     "category": "Frontend & UX",
     "summary": "Use this agent when you need to perform frontend quality assurance, UI testing, accessibility audits, or browser-based debugging using Playwright MCP server. This includes reproducing UI bugs, vali..."
   },
   {
-    "slug": "pr-preparer",
-    "name": "pr-preparer",
-    "category": "Workflow & Audit",
-    "summary": "Use this agent when preparing, verifying, and drafting pull requests or commits. Executes pre-PR validation, checks test suite results, enforces conventional commit syntax, scans for forbidden AI a..."
-  },
-  {
     "slug": "qa-bug-hunter",
     "name": "qa-bug-hunter",
+    "tier": "optional",
     "category": "Testing & QA",
     "summary": "Use this agent when you need comprehensive quality assurance testing, bug detection, or test specification creation."
   },
   {
-    "slug": "quantum-computing-expert",
-    "name": "quantum-computing-expert",
-    "category": "Architecture & Systems",
-    "summary": "Use this agent when working with quantum computing concepts, quantum algorithms, quantum error correction, quantum neural networks (QNNs), hybrid quantum-classical systems, or when integrating quan..."
-  },
-  {
     "slug": "reverse-engineer-anything",
     "name": "reverse-engineer-anything",
+    "tier": "optional",
     "category": "Architecture & Systems",
     "summary": "Reverse engineer native, managed, Electron/JavaScript, packaged, firmware, and browser targets with REA. Use shipped-artifact or requested runtime evidence to explain features, compare versions, de..."
   },
   {
-    "slug": "security-reviewer",
-    "name": "security-reviewer",
-    "category": "Workflow & Audit",
-    "summary": "Use this agent for security analysis before commits. Checks for OWASP Top 10, hardcoded secrets, input validation, injection vulnerabilities, and authentication issues. CRITICAL for financial and a..."
-  },
-  {
     "slug": "staff-engineer-plan-reviewer",
     "name": "staff-engineer-plan-reviewer",
+    "tier": "optional",
     "category": "Workflow & Audit",
     "summary": "Use this agent when you have a development plan that needs thorough review before execution. This includes reviewing implementation plans, technical designs, feature specifications, or any structur..."
   },
   {
     "slug": "system-architect",
     "name": "system-architect",
+    "tier": "optional",
     "category": "Architecture & Systems",
     "summary": "Use this agent when you need to design system architecture, analyze complex requirements, coordinate multiple development workstreams, or ensure architectural consistency across a project."
   },
   {
-    "slug": "tdd-guide",
-    "name": "tdd-guide",
-    "category": "Testing & QA",
-    "summary": "Use this agent to enforce test-driven development with 80%+ coverage. Activates for new features, bug fixes, and refactoring. Ensures tests are written FIRST and actually executed with proof."
-  },
-  {
     "slug": "test-automation-specialist",
     "name": "test-automation-specialist",
+    "tier": "optional",
     "category": "Testing & QA",
     "summary": "Use this agent when you need comprehensive testing solutions including unit test generation, test coverage analysis, mutation testing, or implementing TDD/BDD practices."
   },
   {
-    "slug": "tiered-workflow",
-    "name": "tiered-workflow",
-    "category": "Workflow & Audit",
-    "summary": "Asymmetric 4-tier engineering workflow routing mechanical checks to local hooks/indexes, parallel discovery to fast read-only scouts, visual/security review bridges to review-tier models, TDD imple..."
-  },
-  {
     "slug": "ui-ux-engineer",
     "name": "ui-ux-engineer",
+    "tier": "optional",
     "category": "Frontend & UX",
     "summary": "Use this agent when you need to create, modify, refine, or fix web pages and UI components while adhering to the target project's design system, accessibility standards, and modern web best practices."
   },
   {
     "slug": "ux-research-investigator",
     "name": "ux-research-investigator",
+    "tier": "optional",
     "category": "Frontend & UX",
     "summary": "Use this agent when you need to understand user behavior, conduct user research, analyze user feedback, design user studies, interpret usability testing results, create user personas, map user jour..."
   }

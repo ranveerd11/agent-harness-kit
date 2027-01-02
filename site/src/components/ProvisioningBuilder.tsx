@@ -31,6 +31,8 @@ export function ProvisioningBuilder() {
   const [dryRun, setDryRun] = useState<boolean>(true);
   const [installMcp, setInstallMcp] = useState<boolean>(true);
   const [installContextMode, setInstallContextMode] = useState<boolean>(false);
+  const [withSandbox, setWithSandbox] = useState<boolean>(true);
+  const [withWorkflowSkills, setWithWorkflowSkills] = useState<boolean>(false);
   const [modelsTarget, setModelsTarget] =
     useState<'claude-code' | 'antigravity' | 'codex' | 'opencode'>('claude-code');
   const [crossVendor, setCrossVendor] = useState<CrossVendorPreset>('codex');
@@ -53,8 +55,10 @@ export function ProvisioningBuilder() {
         dryRun,
         installMcp,
         installContextMode,
+        withSandbox,
+        withWorkflowSkills,
       }),
-    [selectedTargets, dryRun, installMcp, installContextMode]
+    [selectedTargets, dryRun, installMcp, installContextMode, withSandbox, withWorkflowSkills]
   );
 
   const installCmd = useMemo(
@@ -64,8 +68,10 @@ export function ProvisioningBuilder() {
         dryRun,
         installMcp,
         installContextMode,
+        withSandbox,
+        withWorkflowSkills,
       }),
-    [selectedTargets, dryRun, installMcp, installContextMode]
+    [selectedTargets, dryRun, installMcp, installContextMode, withSandbox, withWorkflowSkills]
   );
 
   const verifyCmd = useMemo(
@@ -74,8 +80,9 @@ export function ProvisioningBuilder() {
         targets: selectedTargets,
         skipLive: true,
         skipTests: false,
+        withSandbox,
       }),
-    [selectedTargets]
+    [selectedTargets, withSandbox]
   );
 
   const setupCmd = useMemo(
@@ -89,8 +96,8 @@ export function ProvisioningBuilder() {
   );
 
   const fullQuickstart = [
-    'git clone https://github.com/ranveerd11/agent-harness-kit.git ~/.agent-harness-kit',
-    'cd ~/.agent-harness-kit',
+    'git clone https://github.com/ranveerd11/shearpin.git ~/.shearpin',
+    'cd ~/.shearpin',
     installCmd,
     verifyCmd,
   ].join('\n');
@@ -163,6 +170,22 @@ export function ProvisioningBuilder() {
                   onChange={(e) => setInstallContextMode(e.target.checked)}
                 />
                 <span>--install-context-mode (v{PINNED_VERSIONS.CONTEXT_MODE_VERSION})</span>
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={withSandbox}
+                  onChange={(e) => setWithSandbox(e.target.checked)}
+                />
+                <span>--with-sandbox (OS Seatbelt / bwrap / srt profile &amp; probe)</span>
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={withWorkflowSkills}
+                  onChange={(e) => setWithWorkflowSkills(e.target.checked)}
+                />
+                <span>--with-workflow-skills (add 13 opt-in role/persona skills)</span>
               </label>
             </div>
 
@@ -266,7 +289,7 @@ export function ProvisioningBuilder() {
                 className="tab-btn"
                 onClick={() => setOutputTab('uvx')}
               >
-                uvx CLI
+                shearpin CLI
               </button>
               <button
                 type="button"
@@ -299,7 +322,9 @@ export function ProvisioningBuilder() {
 
             {outputTab === 'uvx' && (
               <div role="tabpanel">
-                <span className="field-label">Zero-clone CLI via uvx (also supports pipx & Homebrew)</span>
+                <span className="field-label">
+                  Zero-clone CLI via uvx, pipx, Homebrew, npx, or Claude Code /plugin
+                </span>
                 <pre className="code-block">{zeroCloneCmd}</pre>
               </div>
             )}

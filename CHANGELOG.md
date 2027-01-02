@@ -6,7 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
 ### Added
+- **Sprint 3 (Phase 3 - ShearPin Rebrand, Distribution Unblock & Surface Alignment)**:
+  - Rebranded package distribution, CLI, showcase site, and GitHub repository (`ranveerd11/shearpin`) to **ShearPin** (`shearpin`), retaining `harness-kit` as a deprecated CLI compatibility alias shim through `v0.x` and preserving `~/.config/agent-harness-kit` and `~/.local/state/agent-harness-kit` as the single authoritative runtime directories in `v0.3.0`.
+  - Upgraded `.github/workflows/release.yml` with scoped job permissions, artifact reuse, cross-manifest version alignment checks, `SHA256SUMS.txt`, PyPI OIDC Trusted Publishing (`pypa/gh-action-pypi-publish`), GitHub Release creation, npm OIDC `--provenance` publishing, optional `ranveerd11/homebrew-tap` auto-bump, and `workflow_dispatch` dry-run mode.
+  - Added Homebrew formula `packaging/homebrew/shearpin.rb` (installing both `shearpin` and `harness-kit` shims) and scaffolded `ranveerd11/homebrew-tap`.
+  - Added native Claude Code plugin & marketplace manifests (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `${CLAUDE_PLUGIN_ROOT}` fail-closed `hooks/hooks.json`), validated via `claude plugin validate --strict`.
+  - Added zero-dependency pinned SHA-256 `npx` launcher (`packages/npm/shearpin/`) with HTTPS-only host allowlist, download size cap, `0700` temp isolation, zip-slip protection, non-shell argv forwarding, and fail-closed integrity checks.
+  - Hardened `global-harness-guard.py` and `harness_sandbox.py` against all runner-wrapped human-only CLI bypasses (`shearpin`, `harness-kit`, `uvx`, `uv tool run`, `pipx run`, `npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `node`, `python -m`), `SHEARPIN_BUNDLE_ROOT` spoofing, `.claude-plugin/**`, `hooks/hooks.json`, `packages/npm/shearpin/**`, and both legacy and `shearpin` XDG dirs.
+  - Refreshed AAIF `packages/fail-closed-agent-guard/SKILL.md` and `references/threat-model.md` for all Sprint 1-2 capabilities and `ShearPin` branding.
+  - Upgraded `site/` to full **ShearPin** branding and Sprint 1-2 parity: interactive Domain Security Pack toggles with real-guard differential golden vectors (`32` guard + `9` scrubber), Sprint 1-2 controls walkthrough tab (`allow-once`, `undo`, `scan`, `audit`, `sandbox`, Loop Circuit Breaker), live 50-case adversarial benchmark table, "Try to Break ShearPin" security-advisory CTA, and `--with-sandbox` / `--with-workflow-skills` provisioning builder.
 - **Sprint 2 (Phase 2 - Category Leadership, Sandboxing & Team Scale)**:
   - First-class OS Sandbox integration (`core/scripts/harness_sandbox.py`, `harness-kit sandbox run|profile|probe`, `--with-sandbox` in `install.sh` and `verify-machine.sh`): deny-default macOS Seatbelt (`.sb`), minimal Linux `bubblewrap` (`bwrap`), and `@anthropic-ai/sandbox-runtime` (`srt`) profiles with honest network guarantees, credential env scrubbing, SSH/Docker socket blocking, harness state denial, and live kernel escape probes.
   - Time-boxed short-code `allow-once` break-glass UX (`core/scripts/harness_allow_once.py`, `harness-kit allow-once <code> [--ttl 60s]`): per-challenge random nonces, `install_secret` HMAC codes, failed-lookup rate limiting, interactive TTY exact-command confirmation, atomic `flock` single-use consumption, compile-time non-overridable denylist, cross-harness deny formatting, and `ALLOW_ONCE_OVERRIDE`/`ALLOW_ONCE_DENIED` audit logging.
@@ -28,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Open-source governance files (`LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), `pyproject.toml`, `Makefile`, `docs/`, and cross-platform GitHub Actions CI (`ubuntu-latest` + `macos-latest`).
 
 ### Changed
+- **Default skill install tightened (breaking behavior note for upgraders)**: Split bundled skills into 6 default core security/harness skills (`core/skills/`: `tiered-workflow`, `security-reviewer`, `code-reviewer`, `pr-preparer`, `tdd-guide`, `openqodex`) and 13 opt-in role/persona workflow skills (`core/optional-skills/`, installed via `--with-workflow-skills`), and removed `quantum-computing-expert`. Upgrading with default flags removes previously manifest-managed optional skills while leaving user-owned skills untouched; pass `--with-workflow-skills` to retain them.
 - Migrated project license from MIT to Apache License, Version 2.0 (`LICENSE`, `NOTICE`, `NOTICE.md`, `pyproject.toml`, Homebrew formula, AAIF skill metadata, docs, and showcase site).
 - Scrubbed all personal contributor metadata, hardcoded local paths, affiliate links, and Unicode em-dashes.
 - Updated `core/harness/models.agy.env` and `core/harness/forbidden_attribution_patterns.txt` to latest defaults.

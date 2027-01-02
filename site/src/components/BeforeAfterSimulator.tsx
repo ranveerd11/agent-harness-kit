@@ -32,8 +32,8 @@ export function BeforeAfterSimulator() {
     <section id="compare" className="section">
       <div className="container">
         <div className="section__head">
-          <h2>Unconstrained loop vs. hardened harness</h2>
-          <p>Compare an unconstrained coding-agent loop against agent-harness-kit.</p>
+          <h2>Unconstrained loop vs. ShearPin</h2>
+          <p>Compare an unconstrained coding-agent loop against ShearPin.</p>
         </div>
 
         <div
@@ -72,7 +72,7 @@ export function BeforeAfterSimulator() {
               <div className="instrument__header" style={{ borderColor: 'var(--color-rule)' }}>
                 <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-xs)' }}>
                   <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-                  Without agent-harness-kit
+                  Without ShearPin
                 </h3>
                 <span className="verdict verdict--paper-deny">Unprotected</span>
               </div>
@@ -97,7 +97,7 @@ export function BeforeAfterSimulator() {
               <div className="instrument__header">
                 <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-xs)' }}>
                   <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
-                  With agent-harness-kit
+                  With ShearPin
                 </h3>
                 <span className="verdict verdict--allow">Enforced</span>
               </div>

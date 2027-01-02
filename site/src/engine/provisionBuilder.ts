@@ -1,5 +1,5 @@
 /**
- * Safe command & models.env generator for the Interactive Provisioning Builder.
+ * Safe command & models.env generator for the ShearPin Provisioning Builder.
  * Validates user-supplied paths and values to prevent shell metacharacter injection.
  */
 import { MODELS_BY_TARGET } from '../data/generatedRepoData';
@@ -19,12 +19,15 @@ export interface InstallOptions {
   dryRun: boolean;
   installMcp: boolean;
   installContextMode: boolean;
+  withSandbox?: boolean;
+  withWorkflowSkills?: boolean;
 }
 
 export interface VerifyOptions {
   targets: HarnessTarget[];
   skipLive: boolean;
   skipTests: boolean;
+  withSandbox?: boolean;
 }
 
 const SAFE_PATH_RE = /^[A-Za-z0-9._/~ -]{1,180}$/;
@@ -40,24 +43,33 @@ function posixSingleQuote(val: string): string {
   return `'${val.replace(/'/g, `'\\''`)}'`;
 }
 
-export function buildInstallCommand(opts: InstallOptions): string {
-  const targetArg = opts.targets.length > 0 ? opts.targets.join(',') : 'auto';
-  const parts = ['./install.sh', '--target', targetArg];
-  if (opts.dryRun) parts.push('--dry-run');
-  if (opts.installMcp) parts.push('--install-mcp');
-  if (opts.installContextMode) parts.push('--install-context-mode');
-  return parts.join(' ');
-}
-
-export function buildZeroCloneCommand(opts: InstallOptions): string {
+function collectInstallFlags(opts: InstallOptions): string[] {
   const targetArg = opts.targets.length > 0 ? opts.targets.join(',') : 'auto';
   const flags = ['--target', targetArg];
   if (opts.dryRun) flags.push('--dry-run');
   if (opts.installMcp) flags.push('--install-mcp');
   if (opts.installContextMode) flags.push('--install-context-mode');
+  if (opts.withSandbox) flags.push('--with-sandbox');
+  if (opts.withWorkflowSkills) flags.push('--with-workflow-skills');
+  return flags;
+}
+
+export function buildInstallCommand(opts: InstallOptions): string {
+  return ['./install.sh', ...collectInstallFlags(opts)].join(' ');
+}
+
+export function buildZeroCloneCommand(opts: InstallOptions): string {
+  const targetArg = opts.targets.length > 0 ? opts.targets.join(',') : 'auto';
+  const flags = collectInstallFlags(opts);
   return [
-    `uvx agent-harness-kit install ${flags.join(' ')}`,
-    `uvx agent-harness-kit doctor --target ${targetArg}`,
+    `# Zero-clone via uvx (or pipx install shearpin):`,
+    `uvx shearpin install ${flags.join(' ')}`,
+    `uvx shearpin doctor --target ${targetArg}`,
+    ``,
+    `# Or Homebrew / npx / Claude Code native plugin:`,
+    `brew install ranveerd11/tap/shearpin`,
+    `npx shearpin install ${flags.join(' ')}`,
+    `# In Claude Code: /plugin marketplace add ranveerd11/shearpin && /plugin install shearpin@shearpin`,
   ].join('\n');
 }
 
@@ -66,6 +78,7 @@ export function buildVerifyCommand(opts: VerifyOptions): string {
   const parts = ['./verify-machine.sh', '--target', targetArg];
   if (opts.skipLive) parts.push('--skip-live');
   if (opts.skipTests) parts.push('--skip-tests');
+  if (opts.withSandbox) parts.push('--with-sandbox');
   return parts.join(' ');
 }
 
@@ -75,7 +88,7 @@ export function buildSetupProjectCommand(
   dryRun: boolean
 ): string {
   const safePath = sanitizeShellValue(projectPath) ?? '/path/to/repo';
-  const parts = ['harness-kit', 'init-repo', '--target', target];
+  const parts = ['shearpin', 'init-repo', '--target', target];
   if (dryRun) parts.push('--dry-run');
   parts.push(posixSingleQuote(safePath));
   return parts.join(' ');

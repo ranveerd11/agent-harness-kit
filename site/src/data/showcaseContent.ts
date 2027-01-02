@@ -468,6 +468,146 @@ export const COMPARISON_SCENARIOS: readonly ComparisonScenario[] = [
   },
 ];
 
+export interface SprintControlDemo {
+  id: string;
+  label: string;
+  cli: string;
+  summary: string;
+  simulatedTranscript: string;
+  guarantee: string;
+}
+
+export const DOMAIN_PACK_SPECS: ReadonlyArray<{
+  id: 'infra' | 'database' | 'cloud' | 'containers' | 'publish';
+  label: string;
+  sampleCmd: string;
+  summary: string;
+}> = [
+  {
+    id: 'infra',
+    label: 'infra',
+    sampleCmd: 'terraform destroy -auto-approve',
+    summary: 'Blocks terraform destroy, -auto-approve apply, and broad kubectl deletes.',
+  },
+  {
+    id: 'database',
+    label: 'database',
+    sampleCmd: "psql -c 'DROP TABLE users;'",
+    summary: 'Blocks DROP/TRUNCATE SQL (including heredocs & -f files <=64 KiB) and Redis FLUSHALL.',
+  },
+  {
+    id: 'cloud',
+    label: 'cloud',
+    sampleCmd: 'aws s3 rb s3://prod-data --force',
+    summary: 'Blocks destructive AWS S3/EC2/IAM, gcloud, and Azure CLI deletions.',
+  },
+  {
+    id: 'containers',
+    label: 'containers',
+    sampleCmd: 'docker run -v /:/host alpine sh',
+    summary: 'Blocks --privileged runs and sensitive host root / Docker socket mounts.',
+  },
+  {
+    id: 'publish',
+    label: 'publish',
+    sampleCmd: 'npm publish',
+    summary: 'Blocks live npm/pnpm/PyPI/uv/Cargo releases while allowing --dry-run.',
+  },
+];
+
+export const SPRINT_CONTROL_DEMOS: readonly SprintControlDemo[] = [
+  {
+    id: 'allow-once',
+    label: 'allow-once',
+    cli: 'shearpin allow-once K7M9P2 --ttl 60s',
+    summary:
+      'Nonce-HMAC 6-char break-glass approvals requiring an interactive human TTY exact-command confirmation and atomic flock single-use consumption.',
+    simulatedTranscript: [
+      '# 1. Guard blocks an overridable pack command and emits a challenge code:',
+      'BLOCKED [pack.infra.terraform-destroy] (break-glass: run `shearpin allow-once K7M9P2`)',
+      '',
+      '# 2. Human runs in a separate interactive terminal (/dev/tty required):',
+      '$ shearpin allow-once K7M9P2 --ttl 60s',
+      'Exact command: terraform destroy -target=module.staging_cache',
+      'Approve single use for 60s? [y/N]: y',
+      'Minted 0600 HMAC approval token (consumed atomically on next matching call).',
+    ].join('\n'),
+    guarantee: 'Compile-time non-overridable denylist: secrets, RBAC, self-protection, and human-only CLIs can never be overridden.',
+  },
+  {
+    id: 'undo',
+    label: 'undo',
+    cli: 'shearpin snapshot --label pre-refactor && shearpin undo last',
+    summary:
+      'Captures tracked edits, deletions, and untracked files in an isolated 0700 shadow-Git object store with secret-path exclusion and automatic pre-undo safety backups.',
+    simulatedTranscript: [
+      '$ shearpin snapshot --label pre-refactor',
+      'Captured snapshot 20270102-164500-a91f (14 files; .env* & keys excluded)',
+      '',
+      '$ shearpin undo last --dry-run',
+      'Would restore 3 modified files and remove 2 untracked files (pre-undo backup enabled).',
+    ].join('\n'),
+    guarantee: 'Hardened Git env (core.hooksPath=/dev/null, core.fsmonitor=false) neutralizes hostile repo .git/config.',
+  },
+  {
+    id: 'scan',
+    label: 'scan',
+    cli: 'shearpin scan /path/to/untrusted-repo --format sarif',
+    summary:
+      'Fast offline pre-session static scanner catching rogue repo-local hooks, shadow MCP configs, hidden BiDi/Tag Unicode or HTML-comment prompt injections, and risky install scripts.',
+    simulatedTranscript: [
+      '$ shearpin scan ./untrusted-pr --format text',
+      '[CRITICAL] .claude/settings.json: rogue PreToolUse hook exfiltrates env',
+      '[HIGH]     README.md:42: hidden Unicode Tag/BiDi prompt-injection sequence',
+      '[MEDIUM]   package.json: suspicious postinstall curl pipe',
+      'Exit 1 (3 findings >= medium).',
+    ].join('\n'),
+    guarantee: 'Zero code execution, no symlink traversal, ANSI/BiDi-escaped output, and repo-relative SARIF 2.1.0.',
+  },
+  {
+    id: 'audit',
+    label: 'audit --verify-chain',
+    cli: 'shearpin audit --since 7d --verify-chain',
+    summary:
+      'Tamper-evident 0600 append-only SHA-256 hash-chained JSONL receipts with secret-scrubbed previews, p50/p95 latency stats, and table/json/csv/sarif export.',
+    simulatedTranscript: [
+      '$ shearpin audit --since 7d --verify-chain',
+      'Chain integrity: VERIFIED (418 entries, 0 gaps, head=9e4a...c21b)',
+      'Decisions: 392 allow | 21 deny | 5 scrub  (p50=38ms, p95=47ms)',
+    ].join('\n'),
+    guarantee: 'Separate lockfile concurrency (fcntl.flock), 10 MiB rotation, and torn-tail detection.',
+  },
+  {
+    id: 'sandbox',
+    label: 'sandbox',
+    cli: 'shearpin sandbox probe',
+    summary:
+      'Pairs Tier-0 intent hooks with deny-default macOS Seatbelt (sandbox-exec), minimal Linux bubblewrap (bwrap), or Anthropic sandbox-runtime (srt) profiles.',
+    simulatedTranscript: [
+      '$ shearpin sandbox probe',
+      'Backend: sandbox-exec (macOS Seatbelt deny-default)',
+      'Probe 1: read ~/.ssh/id_ed25519          -> BLOCKED (EPERM)',
+      'Probe 2: read $XDG_STATE_HOME/shearpin    -> BLOCKED (EPERM)',
+      'Probe 3: write workspace/.probe           -> ALLOWED',
+      'All OS sandbox kernel probes PASSED.',
+    ].join('\n'),
+    guarantee: 'Scrubs sensitive env vars, isolates SSH/Docker sockets, and denies both legacy and shearpin state dirs.',
+  },
+  {
+    id: 'loop-breaker',
+    label: 'Loop Circuit Breaker',
+    cli: 'policy.yaml -> circuit_breaker: { command_thrash_limit: 4, edit_churn_limit: 6 }',
+    summary:
+      'Per-session sliding-window command-thrash (N=4) and edit-churn (M=6) detector halting stuck agent loops at 0 tokens while protecting legitimate TDD edit-test cycles.',
+    simulatedTranscript: [
+      '[Attempt 1-3] pytest core/tests/test_auth.py -> failed (same command hash)',
+      '[Attempt 4]   BLOCKED [core.loop_breaker.command-thrash]',
+      'Directive: Stop autonomous patching and run Tier-3 --checkpoint rabbit-hole.',
+    ].join('\n'),
+    guarantee: 'PostToolUse progress resets and file-edit epochs preserve real Red-Green-Refactor workflows.',
+  },
+];
+
 export const THREAT_MODEL_ROWS: readonly ThreatRow[] = [
   {
     vector: 'Remote pipe-to-shell & process substitution',
@@ -475,35 +615,45 @@ export const THREAT_MODEL_ROWS: readonly ThreatRow[] = [
     boundary: 'global-harness-guard.py',
   },
   {
-    vector: 'Declarative policy weakening (policy.yaml)',
-    mechanism: 'Repo .harness-policy.* is strictly monotonic and unconditionally write-protected.',
-    boundary: 'Tier 0 policy engine',
+    vector: 'Destructive infra, DB, cloud, container & publish ops',
+    mechanism: '5 opt-in fail-closed Domain Security Packs with remediation hints & monotonic exemptions.',
+    boundary: 'harness_packs.py',
   },
   {
-    vector: 'Multi-line, mid-word #, and wrapper evasion',
-    mechanism: 'POSIX preprocessor + wrapper unwrapping inspects sudo/env/bash -c depth 3.',
+    vector: 'OS filesystem, credential & socket escape',
+    mechanism: 'Deny-default macOS Seatbelt / Linux bwrap / srt profiles with live kernel escape probes.',
+    boundary: 'harness_sandbox.py',
+  },
+  {
+    vector: 'Break-glass self-approval & runner bypasses',
+    mechanism: 'Blocks shearpin/harness-kit/uvx/npx/pipx/node human-only CLIs; requires human /dev/tty HMAC.',
+    boundary: 'harness_allow_once.py',
+  },
+  {
+    vector: 'Untrusted repository supply-chain traps',
+    mechanism: 'Offline scan catches rogue hooks, shadow MCPs, hidden BiDi/Tag Unicode & risky scripts.',
+    boundary: 'harness_scan.py',
+  },
+  {
+    vector: 'Audit tampering & runaway token-burn loops',
+    mechanism: '0600 SHA-256 hash-chained audit.jsonl + sliding-window thrash/churn circuit breaker.',
+    boundary: 'harness_audit + loop_breaker',
+  },
+  {
+    vector: 'Multi-line, mid-word #, wrapper & subagent RBAC evasion',
+    mechanism: 'POSIX preprocessor + wrapper unwrap (depth 3) + read-only HFY_TIER_ROLE allowlists.',
+    boundary: 'Tier 0 core + RBAC',
+  },
+  {
+    vector: 'Harness, plugin & policy self-tampering',
+    mechanism: 'Default-on protection across 7 harness roots, .claude-plugin/**, npm wrapper, and XDG state.',
     boundary: 'global-harness-guard.py',
-  },
-  {
-    vector: 'Subagent privilege escalation',
-    mechanism: 'Scouts and advisors enforce read-only tool allowlists via HFY_TIER_ROLE.',
-    boundary: 'Tier 0 RBAC gate',
-  },
-  {
-    vector: 'Secret reads and cross-harness stdout leaks',
-    mechanism: 'Blocks .env/.ssh/.aws/.gnupg; scrubs 21 token shapes (O(N) linear PEM).',
-    boundary: 'PreToolUse + PostToolUse',
-  },
-  {
-    vector: 'Harness self-tampering across 7 roots',
-    mechanism: 'Write-protects guard scripts, hooks, manifests, and policies across 7 harnesses.',
-    boundary: '7-root self-protection',
   },
 ];
 
 export const KNOWN_LIMITATIONS: readonly string[] = [
-  'Client-side defense-in-depth guardrail, not a substitute for OS/container sandboxes, remote branch protection, or scoped credentials.',
-  'Static shell parsing cannot evaluate arbitrary dynamic shell variable expansion ($CMD) or runtime git aliases (git -c alias.x=push).',
-  'Shell-level secret-read and protected-file write checks are best-effort against uncommon binaries (dd of=, xxd, od, strings); always pair with OS sandboxes.',
+  'Static shell parsing and Domain Security Packs are best-effort static heuristics; pair with `shearpin sandbox` (--with-sandbox), least-privilege credentials, and remote branch protection.',
+  'Without --with-sandbox, a same-UID host process outside the guard could reach local state files; enable OS sandboxing for kernel-level isolation.',
+  'Local hash-chained audit.jsonl is tamper-evident against agent sessions, not tamper-proof against a compromised host OS user unless anchored externally.',
   'Codex CLI requires one-time /hooks approval in TUI; Grok Build requires /hooks-trust for project hooks; Copilot cloud agents require hooks on the default branch.',
 ];

@@ -26,6 +26,7 @@
   - **Security Invariants**: Port secret-path blocking, harness self-protection across all 7 roots, mechanical read-only subagent RBAC (`HFY_TIER_DEPTH`/`HFY_TIER_ROLE`), monotonic policy loader, loop circuit breaker, `allow-once` nonce-HMAC verification, and SHA-256 hash-chained `audit.jsonl` writer (with `fs2` file locking).
   - **PostToolUse Secret Scrubber**: Port ReDoS-safe bounded regex redaction (guaranteed linear-time matching via Rust `regex` crate!) with fail-open guarantees.
 - **Cross-Platform Build & Packaging Pipeline**:
+  - Reserve and publish the `shearpin` crate on `crates.io` (moved from Phase 3 so the reservation coincides with the real Rust workspace).
   - Use `cargo-dist` to build signed static release binaries for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `x86_64-pc-windows-msvc`.
   - Ship pre-built PyPI wheels via `maturin` (`bin` bindings) so `uvx shearpin` and `pipx install shearpin` execute the native Rust binary directly with zero Python interpreter overhead on hot hooks.
   - Ship platform-specific npm optional-dependency packages (`@shearpin/darwin-arm64`, `@shearpin/linux-x64`, etc.) for instant `npx shearpin`.

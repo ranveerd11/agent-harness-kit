@@ -28,9 +28,10 @@ export function HeroSection() {
     <section id="top" className="hero">
       <div className="container hero__grid">
         <div className="hero__copy">
-          <h1>Fail-closed safety for coding agents.</h1>
+          <h1>ShearPin: fail-closed firewall for coding agents.</h1>
           <p className="hero__lede">
-            Deterministic Tier-0 guards, declarative policies, secret redaction, and 4-tier
+            Deterministic Tier-0 PreToolUse guardrails, 5 Domain Security Packs, OS sandboxing,
+            hash-chained audit receipts, break-glass allow-once, working-tree undo, and 4-tier
             orchestration across Claude Code, Antigravity, Codex, OpenCode, Grok Build, Copilot, and
             T3 Code.
           </p>
@@ -45,20 +46,22 @@ export function HeroSection() {
 
           <div className="hero__facts" aria-label="Verified repository specifications">
             <div>
-              <span className="fact__val">0 tokens</span>
-              <span className="fact__label">Tier-0 gate cost</span>
+              <span className="fact__val">
+                {REPO_STATS.benchmarkPassed}/{REPO_STATS.benchmarkTotal}
+              </span>
+              <span className="fact__label">Adversarial benchmark</span>
             </div>
             <div>
               <span className="fact__val">{REPO_STATS.targetCount}</span>
               <span className="fact__label">Supported harnesses</span>
             </div>
             <div>
-              <span className="fact__val">{REPO_STATS.skillCount}</span>
-              <span className="fact__label">Core workflow skills</span>
+              <span className="fact__val">{REPO_STATS.domainPackCount}</span>
+              <span className="fact__label">Domain security packs</span>
             </div>
             <div>
-              <span className="fact__val">{REPO_STATS.testCases}</span>
-              <span className="fact__label">Python guard tests</span>
+              <span className="fact__val">{REPO_STATS.coreSkillCount} + {REPO_STATS.optionalSkillCount}</span>
+              <span className="fact__label">Core + optional skills</span>
             </div>
           </div>
         </div>
@@ -113,7 +116,7 @@ export function HeroSection() {
             <pre className="code-block">
               {result.decision === 'deny'
                 ? `Rule: ${result.ruleId}\nReason: ${result.reason}`
-                : 'Passed POSIX preprocessor, git safety, secret-path, and 5-root self-protection checks.'}
+                : 'Passed POSIX preprocessor, git safety, secret-path, and 7-harness self-protection checks.'}
             </pre>
           </div>
         </div>

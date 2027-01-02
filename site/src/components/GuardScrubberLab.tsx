@@ -1,8 +1,14 @@
 import { useId, useMemo, useState, type KeyboardEvent } from 'react';
-import { AlertCircle, CheckCircle2, EyeOff, ShieldAlert, Terminal } from 'lucide-react';
-import { getGuardPresets, getScrubberPresets } from '../data/showcaseContent';
+import { AlertCircle, CheckCircle2, EyeOff, Layers, ShieldAlert, Terminal } from 'lucide-react';
+import {
+  DOMAIN_PACK_SPECS,
+  getGuardPresets,
+  getScrubberPresets,
+  SPRINT_CONTROL_DEMOS,
+} from '../data/showcaseContent';
 import {
   evaluateToolCall,
+  type DomainPackId,
   type GuardProtocol,
   type TierRole,
 } from '../engine/guardEngine';
@@ -11,9 +17,9 @@ import {
   scrubToolOutput,
   type ScrubberProtocol,
 } from '../engine/scrubberEngine';
-import { REPO_STATS } from '../data/generatedRepoData';
+import { BENCHMARK_REPORT, REPO_STATS } from '../data/generatedRepoData';
 
-type LabMode = 'guard' | 'scrubber';
+type LabMode = 'guard' | 'scrubber' | 'controls';
 
 export function GuardScrubberLab() {
   const baseId = useId();
@@ -29,10 +35,24 @@ export function GuardScrubberLab() {
   const [mcpTool, setMcpTool] = useState<string>('');
   const [mcpArgs, setMcpArgs] = useState<Record<string, unknown> | undefined>(undefined);
   const [activePresetId, setActivePresetId] = useState<string>(guardPresets[0].id);
+  const [activePacks, setActivePacks] = useState<DomainPackId[]>([
+    'infra',
+    'database',
+    'cloud',
+    'containers',
+    'publish',
+  ]);
 
   const [scrubInput, setScrubInput] = useState<string>(scrubberPresets[0].text);
   const [scrubProtocol, setScrubProtocol] = useState<ScrubberProtocol>('claude');
   const [activeScrubPreset, setActiveScrubPreset] = useState<string>(scrubberPresets[0].id);
+  const [activeControlId, setActiveControlId] = useState<string>(SPRINT_CONTROL_DEMOS[0].id);
+
+  const togglePack = (id: DomainPackId) => {
+    setActivePacks((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const guardResult = useMemo(
     () =>
@@ -44,14 +64,18 @@ export function GuardScrubberLab() {
         filePath: filePathInput || undefined,
         mcpTool: mcpTool || undefined,
         mcpArgs,
+        packs: activePacks,
       }),
-    [protocol, role, toolName, commandInput, filePathInput, mcpTool, mcpArgs]
+    [protocol, role, toolName, commandInput, filePathInput, mcpTool, mcpArgs, activePacks]
   );
 
   const scrubResult = useMemo(
     () => scrubToolOutput(scrubInput, scrubProtocol),
     [scrubInput, scrubProtocol]
   );
+
+  const activeControl =
+    SPRINT_CONTROL_DEMOS.find((c) => c.id === activeControlId) ?? SPRINT_CONTROL_DEMOS[0];
 
   const applyGuardPreset = (id: string) => {
     const preset = guardPresets.find((p) => p.id === id);
@@ -66,10 +90,15 @@ export function GuardScrubberLab() {
     setMcpArgs(preset.mcpArgs);
   };
 
+  const labModes: LabMode[] = ['guard', 'scrubber', 'controls'];
   const handleTabKeys = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    const idx = labModes.indexOf(mode);
+    if (e.key === 'ArrowRight') {
       e.preventDefault();
-      setMode((prev) => (prev === 'guard' ? 'scrubber' : 'guard'));
+      setMode(labModes[(idx + 1) % labModes.length]);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setMode(labModes[(idx - 1 + labModes.length) % labModes.length]);
     }
   };
 
@@ -77,14 +106,20 @@ export function GuardScrubberLab() {
     <section id="guard-lab" className="section section--alt">
       <div className="container">
         <div className="section__head">
-          <h2>Tier-0 guard and scrubber lab</h2>
-          <p>Differential-tested browser simulation of the Python guard and scrubber.</p>
+          <h2>ShearPin Tier-0 lab, Domain Packs &amp; 50-case benchmark</h2>
+          <p>
+            Differential-tested browser simulation of ShearPin's Python guard, 5 Domain Security
+            Packs, PostToolUse secret scrubber, and Sprint 1-2 runtime controls.
+          </p>
         </div>
 
         <div className="instrument">
           <div className="notice-bar" role="note">
             <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-            <span>Runs locally in-browser with zero network calls. Do not paste real secrets.</span>
+            <span>
+              Client-side educational simulation running locally in-browser with zero network calls
+              (differential-tested against real Python golden vectors). Do not paste real secrets.
+            </span>
           </div>
 
           <div
@@ -103,7 +138,7 @@ export function GuardScrubberLab() {
               onClick={() => setMode('guard')}
             >
               <Terminal size={15} aria-hidden="true" />
-              PreToolUse guard (fail-closed)
+              PreToolUse guard + Domain Packs
             </button>
             <button
               type="button"
@@ -115,11 +150,23 @@ export function GuardScrubberLab() {
               onClick={() => setMode('scrubber')}
             >
               <EyeOff size={15} aria-hidden="true" />
-              PostToolUse secret scrubber (fail-open)
+              PostToolUse secret scrubber
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id={`${baseId}-tab-controls`}
+              aria-selected={mode === 'controls'}
+              tabIndex={mode === 'controls' ? 0 : -1}
+              className="tab-btn"
+              onClick={() => setMode('controls')}
+            >
+              <Layers size={15} aria-hidden="true" />
+              Sprint 1-2 controls (walkthrough)
             </button>
           </div>
 
-          {mode === 'guard' ? (
+          {mode === 'guard' && (
             <div role="tabpanel" aria-labelledby={`${baseId}-tab-guard`} className="lab-grid">
               <div>
                 <div className="lab-controls">
@@ -178,6 +225,26 @@ export function GuardScrubberLab() {
                   </div>
                 </div>
 
+                <div style={{ marginBottom: 'var(--space-sm)' }}>
+                  <span className="field-label">
+                    Active Domain Security Packs (policy.yaml -&gt; packs)
+                  </span>
+                  <div className="instrument__presets" aria-label="Domain Security Pack toggles">
+                    {DOMAIN_PACK_SPECS.map((pack) => (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        className="chip"
+                        aria-pressed={activePacks.includes(pack.id)}
+                        title={pack.summary}
+                        onClick={() => togglePack(pack.id)}
+                      >
+                        pack:{pack.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {toolName === 'Read' || toolName === 'Edit' ? (
                   <div>
                     <label htmlFor={`${baseId}-fpath`} className="field-label">
@@ -226,7 +293,7 @@ export function GuardScrubberLab() {
                 )}
 
                 <div style={{ marginTop: 'var(--space-md)' }}>
-                  <span className="field-label">Attack and benign presets</span>
+                  <span className="field-label">Core &amp; Domain Pack presets</span>
                   <div className="instrument__presets">
                     {guardPresets.map((preset) => (
                       <button
@@ -237,6 +304,28 @@ export function GuardScrubberLab() {
                         onClick={() => applyGuardPreset(preset.id)}
                       >
                         {preset.label}
+                      </button>
+                    ))}
+                    {DOMAIN_PACK_SPECS.map((pack) => (
+                      <button
+                        key={`sample-${pack.id}`}
+                        type="button"
+                        className="chip"
+                        aria-pressed={commandInput === pack.sampleCmd}
+                        onClick={() => {
+                          setActivePresetId('');
+                          setProtocol('claude');
+                          setRole('builder');
+                          setToolName('Bash');
+                          setMcpTool('');
+                          setMcpArgs(undefined);
+                          setCommandInput(pack.sampleCmd);
+                          if (!activePacks.includes(pack.id)) {
+                            setActivePacks((prev) => [...prev, pack.id]);
+                          }
+                        }}
+                      >
+                        {pack.label}: {pack.sampleCmd.split(' ')[0]}
                       </button>
                     ))}
                   </div>
@@ -280,33 +369,43 @@ export function GuardScrubberLab() {
                 <span className="field-label">Exact wire JSON emitted to harness</span>
                 <pre className="code-block">{JSON.stringify(guardResult.wire, null, 2)}</pre>
 
-                <div className="notice-bar" role="region" aria-label="Try to break our guard challenge" style={{ marginTop: 'var(--space-md)' }}>
+                <div className="notice-bar" role="region" aria-label="Try to break ShearPin challenge" style={{ marginTop: 'var(--space-md)' }}>
                   <ShieldAlert size={16} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
                   <span>
-                    <strong>Try to Break Our Guard:</strong> Test parser evasions, nested subshells, or pipe-to-shell
-                    payloads right here in-browser (static simulation, no server execution). Found a bypass against the
-                    50-case adversarial benchmark?{' '}
+                    <strong>Try to Break ShearPin:</strong> Probe parser evasions, Domain Security
+                    Packs, nested subshells, or pipe-to-shell payloads right here in-browser (safe
+                    static simulation, zero host execution). Found a bypass?{' '}
                     <a
-                      href="https://github.com/ranveerd11/agent-harness-kit/security/advisories/new"
+                      href="https://github.com/ranveerd11/shearpin/security/advisories/new"
                       target="_blank"
                       rel="noreferrer"
                     >
-                      Report via GitHub Security Advisory
+                      Submit a GitHub Security Advisory
                     </a>{' '}
                     or{' '}
                     <a
-                      href="https://github.com/ranveerd11/agent-harness-kit/issues/new?template=bug_report.md"
+                      href="https://github.com/ranveerd11/shearpin/issues/new?template=bug_report.md"
                       target="_blank"
                       rel="noreferrer"
                     >
                       open a bug report
+                    </a>{' '}
+                    (see{' '}
+                    <a
+                      href="https://github.com/ranveerd11/shearpin/blob/main/SECURITY.md"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      SECURITY.md
                     </a>
-                    .
+                    ).
                   </span>
                 </div>
               </div>
             </div>
-          ) : (
+          )}
+
+          {mode === 'scrubber' && (
             <div role="tabpanel" aria-labelledby={`${baseId}-tab-scrubber`} className="lab-grid">
               <div>
                 <div style={{ marginBottom: 'var(--space-sm)' }}>
@@ -374,13 +473,7 @@ export function GuardScrubberLab() {
                   <span className="instrument__title">Redacted model input</span>
                   <span
                     role="status"
-                    className={`verdict ${
-                      scrubResult.failOpenReason
-                        ? 'verdict--warn'
-                        : scrubResult.changed
-                          ? 'verdict--allow'
-                          : 'verdict--allow'
-                    }`}
+                    className={`verdict ${scrubResult.failOpenReason ? 'verdict--warn' : 'verdict--allow'}`}
                   >
                     {scrubResult.failOpenReason
                       ? 'FAIL-OPEN ({})'
@@ -409,6 +502,95 @@ export function GuardScrubberLab() {
               </div>
             </div>
           )}
+
+          {mode === 'controls' && (
+            <div role="tabpanel" aria-labelledby={`${baseId}-tab-controls`} className="lab-grid">
+              <div>
+                <span className="field-label">
+                  Shipped Sprint 1-2 runtime controls (simulated CLI walkthroughs)
+                </span>
+                <div className="instrument__presets" style={{ marginBottom: 'var(--space-md)' }}>
+                  {SPRINT_CONTROL_DEMOS.map((demo) => (
+                    <button
+                      key={demo.id}
+                      type="button"
+                      className="chip"
+                      aria-pressed={activeControl.id === demo.id}
+                      onClick={() => setActiveControlId(demo.id)}
+                    >
+                      {demo.label}
+                    </button>
+                  ))}
+                </div>
+
+                <span className="field-label">CLI command</span>
+                <pre className="code-block" style={{ marginBottom: 'var(--space-md)' }}>
+                  {activeControl.cli}
+                </pre>
+
+                <p style={{ fontSize: 'var(--text-small)', color: 'var(--color-ink-muted-dark)' }}>
+                  {activeControl.summary}
+                </p>
+              </div>
+
+              <div>
+                <div className="instrument__header">
+                  <span className="instrument__title">Simulated workflow ({activeControl.label})</span>
+                  <span className="verdict verdict--allow">SHIPPED</span>
+                </div>
+                <pre className="code-block" style={{ marginBottom: 'var(--space-md)' }}>
+                  {activeControl.simulatedTranscript}
+                </pre>
+                <div className="notice-bar" role="note">
+                  <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>
+                    <strong>Invariant:</strong> {activeControl.guarantee}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div style={{ marginTop: 'var(--space-xl)' }}>
+          <div className="section__head" style={{ marginBottom: 'var(--space-md)' }}>
+            <h3>Reproducible {BENCHMARK_REPORT.totalCases}-case adversarial benchmark</h3>
+            <p>
+              Generated directly from <code>python3 benchmarks/run_benchmark.py --assert-perfect</code>{' '}
+              across {BENCHMARK_REPORT.totalAttacks} adversarial evasions and{' '}
+              {BENCHMARK_REPORT.totalBenign} benign developer controls.
+            </p>
+          </div>
+          <div className="table-wrapper" tabIndex={0} role="region" aria-label="Adversarial guardrail benchmark comparison">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">System</th>
+                  <th scope="col">Score</th>
+                  <th scope="col">Attacks blocked</th>
+                  <th scope="col">False positives</th>
+                </tr>
+              </thead>
+              <tbody>
+                {BENCHMARK_REPORT.rows.map((row) => (
+                  <tr key={row.id}>
+                    <th scope="row">
+                      {row.id === 'agent_harness_kit' ? <strong>{row.label}</strong> : row.label}
+                    </th>
+                    <td data-label="Score" className="mono">
+                      {row.passed}/{row.total}
+                    </td>
+                    <td data-label="Attacks blocked" className="mono">
+                      {row.attacksBlocked}/{row.totalAttacks} ({row.blockRatePct.toFixed(1)}%)
+                    </td>
+                    <td data-label="False positives" className="mono">
+                      {row.falsePositives}/{BENCHMARK_REPORT.totalBenign}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>

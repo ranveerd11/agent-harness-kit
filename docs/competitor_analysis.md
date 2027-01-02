@@ -81,14 +81,14 @@ Live competitive research as of January 2027 revealed **five strategic forces** 
 
 ## 4. Adopted Roadmap (Completed & Upcoming Sprints)
 
-### Completed Foundation (Phases 0-2)
+### Completed Foundation (Phases 0-3)
 - **Phase 0 (Completed)**: [Phase 0 Sprint - Reach, Parity & Policy Foundation](sprints/phase-0-reach-and-foundation.md)
 - **Phase 1 (Completed)**: [Phase 1 Sprint - Security Moat, Auditability & Cost Control](sprints/phase-1-security-moat-and-observability.md)
 - **Phase 2 (Completed)**: [Phase 2 Sprint - Category Leadership, Sandboxing & Team Scale](sprints/phase-2-category-leadership-and-team-scale.md)
+- **Phase 3 (Completed - `v0.3.0`)**: [Phase 3 Sprint - Rebrand, Distribution Unblock & Surface Alignment](sprints/phase-3-rebrand-distribution-and-surface-alignment.md)
+  - Rebranded package, CLI, GitHub repo (`ranveerd11/shearpin`), and showcase `site/` to `ShearPin` (`shearpin`), wired OIDC PyPI/npm/GitHub Release/Homebrew (`ranveerd11/homebrew-tap`) publishing, shipped native `.claude-plugin/` + pinned SHA-256 `npx` wrapper, tightened default install to 6 core security skills + 13 opt-in `--with-workflow-skills`, and brought `site/` to full Sprint 1-2 parity.
 
-### Active Growth & Category-Ownership Roadmap (Phases 3-6)
-- **Phase 3 (Weeks 1-2 - P0 Launch Unblock)**: [Phase 3 Sprint - Rebrand, Distribution Unblock & Surface Alignment](sprints/phase-3-rebrand-distribution-and-surface-alignment.md)
-  - Rebrand to `ShearPin` (`shearpin`), publish `v0.3.0` to PyPI/GitHub/Homebrew, ship `.claude-plugin/plugin.json` + `npx`, tighten core skills, and bring `site/` to full Sprint 1-2 parity.
+### Active Growth & Category-Ownership Roadmap (Phases 4-6)
 - **Phase 4 (Weeks 3-6 - Option 2 Rust Core & UX Unlock)**: [Phase 4 Sprint - Rust Sub-2ms Core, Safe Auto-Approve & 25+ Declarative Packs](sprints/phase-4-rust-engine-auto-approve-and-packs.md)
   - Single static Rust binary (`<2ms` p95 via `cargo-dist`/`maturin`), opt-in AST-verified safe read-only auto-approve, 25+ declarative Domain Security Packs, and single-source-of-truth build deduplication.
 - **Phase 5 (Weeks 7-12 - Enterprise MCP Wedge, UI & Cross-Platform)**: [Phase 5 Sprint - Runtime MCP Firewall, Local UI/Stats, Landlock & Windows Native](sprints/phase-5-mcp-firewall-visibility-and-cross-platform.md)

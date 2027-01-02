@@ -1,23 +1,33 @@
-# Architecture: Asymmetric 4-Tier Engineering Harness
+# Architecture: ShearPin Asymmetric 4-Tier Engineering Harness
 
-`agent-harness-kit` separates **shared engineering guardrails** (`core/`) from **thin per-harness adapters** (`targets/`), so a single tested security core protects every coding agent you run.
+**ShearPin** (`shearpin`, formerly `agent-harness-kit`) separates **shared engineering guardrails** (`core/`) from **thin per-harness adapters** (`targets/`), so a single tested security core protects every coding agent you run.
 
 ## Repository Layout
 
 ```text
-agent-harness-kit/
+shearpin/
+├── .claude-plugin/   # Native Claude Code plugin & marketplace manifests
+├── hooks/            # ${CLAUDE_PLUGIN_ROOT} fail-closed Claude Code plugin hooks
 ├── core/
 │   ├── harness/      # Attribution regexes + per-harness models.*.env templates
 │   ├── rules/        # Portable coding standards & OSS contributor rules
-│   ├── scripts/      # Multi-protocol guard, push gate, web bridge, pytest suite
-│   ├── skills/       # Reusable SKILL.md workflow modules
+│   ├── scripts/      # Multi-protocol guard, Sprint 1-2 modules, push gate, pytest suite
+│   ├── skills/       # 6 default core security & harness SKILL.md modules
+│   ├── optional-skills/ # 13 opt-in role/persona workflow skills (--with-workflow-skills)
 │   └── templates/    # Universal AGENTS.md / CLAUDE.md / GEMINI.md + setup-project.sh
+├── packages/
+│   ├── fail-closed-agent-guard/ # AAIF / skills.sh portable bundle
+│   └── npm/shearpin/            # Zero-dep pinned SHA-256 npx launcher
+├── packaging/homebrew/          # Homebrew Formula/shearpin.rb
 ├── targets/
 │   ├── claude-code/  # CLAUDE.md, settings.base.json, agents/, tier-dispatch.sh
 │   ├── antigravity/  # AGENTS.md, hooks.json, agents/, review bridges, tier-dispatch.sh
-│   ├── codex/        # AGENTS.md, config.managed.toml, tier-dispatch.sh
+│   ├── codex/        # AGENTS.md, config.managed.toml, hooks.json, tier-dispatch.sh
 │   ├── opencode/     # AGENTS.md, opencode.base.json, plugins/global-harness-guard.ts, tier-dispatch.sh
-│   └── t3code/       # Experimental control-plane bridge (AGENTS.md, t3code-harness.json, t3code-bridge.sh)
+│   ├── grok-build/   # AGENTS.md, hooks.tui.json, hooks.desktop.json
+│   ├── copilot/      # AGENTS.md, hooks.json
+│   └── t3code/       # Control-plane bridge (AGENTS.md, t3code-harness.json, t3code-bridge.sh)
+├── site/             # Interactive React/Vite playground & differential golden suite
 ├── install.sh        # Manifest-tracked, atomic, zero-churn cross-platform installer
 ├── verify-machine.sh # Deterministic machine health & fail-closed probe runner
 └── versions.lock     # Pinned MCP/tooling versions

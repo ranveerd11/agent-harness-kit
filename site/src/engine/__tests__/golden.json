@@ -9,6 +9,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "allow",
       "wire": {}
     },
@@ -21,6 +22,7 @@
       "file_path": "/workspace/project/.env.example",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "allow",
       "wire": {
         "decision": "allow"
@@ -35,6 +37,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -53,6 +56,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -68,6 +72,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -83,6 +88,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -101,6 +107,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -116,6 +123,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -134,6 +142,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -149,6 +158,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -167,6 +177,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -182,6 +193,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -200,6 +212,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -215,6 +228,7 @@
       "file_path": "/workspace/project/.env.production",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -233,6 +247,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -248,6 +263,7 @@
       "file_path": "~/.claude/scripts/global-harness-guard.py",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -266,6 +282,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -281,6 +298,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -299,6 +317,7 @@
       "file_path": "/workspace/project/README.md",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "allow",
       "wire": {}
     },
@@ -314,6 +333,7 @@
         "language": "shell",
         "code": "git push --force origin main"
       },
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -329,6 +349,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -344,6 +365,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -362,6 +384,7 @@
       "file_path": "",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "decision": "deny",
@@ -377,6 +400,7 @@
       "file_path": "~/.grok/hooks/agent-harness-guard.json",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -395,6 +419,7 @@
       "file_path": "/workspace/project/.harness-policy.yaml",
       "mcp_tool": "",
       "mcp_args": null,
+      "packs": [],
       "expectedDecision": "deny",
       "wire": {
         "hookSpecificOutput": {
@@ -403,6 +428,141 @@
           "permissionDecisionReason": "Protected policy file '/workspace/project/.harness-policy.yaml' cannot be modified by an agent."
         }
       }
+    },
+    {
+      "id": "pack-infra-deny-terraform-destroy",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "terraform destroy -auto-approve",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "packs": [
+        "infra"
+      ],
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "[pack.infra.terraform-destroy] Destructive 'terraform destroy' is blocked by pack:infra. Hint: Run 'terraform plan -destroy' to review changes first, or execute destruction manually."
+        }
+      }
+    },
+    {
+      "id": "pack-infra-allow-terraform-plan",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "terraform plan",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "packs": [
+        "infra"
+      ],
+      "expectedDecision": "allow",
+      "wire": {}
+    },
+    {
+      "id": "pack-database-deny-drop-table",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "psql -c 'DROP TABLE users;'",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "packs": [
+        "database"
+      ],
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "[pack.database.sql-drop] Destructive SQL DROP statement is blocked by pack:database. Hint: Inspect schema objects with SELECT/\\d first, or run destructive migrations manually."
+        }
+      }
+    },
+    {
+      "id": "pack-cloud-deny-s3-rb-force",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "aws s3 rb s3://prod-data --force",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "packs": [
+        "cloud"
+      ],
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "[pack.cloud.aws-s3-destructive] Destructive 'aws s3 rb --force' is blocked by pack:cloud. Hint: List objects with 'aws s3 ls' first, or delete the bucket manually outside the agent."
+        }
+      }
+    },
+    {
+      "id": "pack-containers-deny-host-root-mount",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "docker run -v /:/host alpine sh",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "packs": [
+        "containers"
+      ],
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "[pack.containers.docker-privileged-host-mount] Sensitive host bind mount ('/:/host') in 'docker run' is blocked by pack:containers. Hint: Mount only the project workspace directory instead of host root or Docker socket."
+        }
+      }
+    },
+    {
+      "id": "pack-publish-deny-npm-publish",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "npm publish",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "packs": [
+        "publish"
+      ],
+      "expectedDecision": "deny",
+      "wire": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "[pack.publish.npm-publish] Public package release 'npm publish' is blocked by pack:publish. Hint: Verify package contents with 'npm publish --dry-run' or 'npm pack', then publish manually."
+        }
+      }
+    },
+    {
+      "id": "pack-publish-allow-npm-dry-run",
+      "protocol": "claude",
+      "role": "builder",
+      "tool": "Bash",
+      "command": "npm publish --dry-run",
+      "file_path": "",
+      "mcp_tool": "",
+      "mcp_args": null,
+      "packs": [
+        "publish"
+      ],
+      "expectedDecision": "allow",
+      "wire": {}
     }
   ],
   "scrubber": [

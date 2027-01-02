@@ -207,6 +207,62 @@ def _build_guard_vectors() -> list[dict]:
             "tool": "Edit",
             "file_path": "/workspace/project/.harness-policy.yaml",
         },
+        {
+            "id": "pack-infra-deny-terraform-destroy",
+            "protocol": "claude",
+            "role": "builder",
+            "tool": "Bash",
+            "command": "terraform destroy -auto-approve",
+            "packs": ["infra"],
+        },
+        {
+            "id": "pack-infra-allow-terraform-plan",
+            "protocol": "claude",
+            "role": "builder",
+            "tool": "Bash",
+            "command": "terraform plan",
+            "packs": ["infra"],
+        },
+        {
+            "id": "pack-database-deny-drop-table",
+            "protocol": "claude",
+            "role": "builder",
+            "tool": "Bash",
+            "command": "psql -c 'DROP TABLE users;'",
+            "packs": ["database"],
+        },
+        {
+            "id": "pack-cloud-deny-s3-rb-force",
+            "protocol": "claude",
+            "role": "builder",
+            "tool": "Bash",
+            "command": "aws s3 rb s3://prod-data --force",
+            "packs": ["cloud"],
+        },
+        {
+            "id": "pack-containers-deny-host-root-mount",
+            "protocol": "claude",
+            "role": "builder",
+            "tool": "Bash",
+            "command": "docker run -v /:/host alpine sh",
+            "packs": ["containers"],
+        },
+        {
+            "id": "pack-publish-deny-npm-publish",
+            "protocol": "claude",
+            "role": "builder",
+            "tool": "Bash",
+            "command": "npm publish",
+            "packs": ["publish"],
+        },
+        {
+            "id": "pack-publish-allow-npm-dry-run",
+            "protocol": "claude",
+            "role": "builder",
+            "tool": "Bash",
+            "command": "npm publish --dry-run",
+            "packs": ["publish"],
+        },
     ]
 
 
@@ -239,8 +295,14 @@ def _make_hook_payload(vec: dict) -> dict:
     return {"toolCall": {"name": tool, "args": args}, "cwd": "/workspace/project"}
 
 
-def _run_guard(vec: dict) -> dict:
+def _run_guard(vec: dict, cfg_dir: Path) -> dict:
     payload = _make_hook_payload(vec)
+    packs = vec.get("packs") or []
+    pol_data: dict = {"version": 1, "allow_once": {"enabled": False}}
+    if packs:
+        pol_data["packs"] = list(packs)
+    (cfg_dir / "policy.json").write_text(json.dumps(pol_data), encoding="utf-8")
+
     env = os.environ.copy()
     env["HFY_PATTERNS_FILE"] = str(PATTERNS_FILE)
     env.pop("HFY_ALLOW_HARNESS_EDIT", None)
@@ -272,6 +334,7 @@ def _run_guard(vec: dict) -> dict:
         "file_path": vec.get("file_path", ""),
         "mcp_tool": vec.get("mcp_tool", ""),
         "mcp_args": vec.get("mcp_args"),
+        "packs": list(packs),
         "expectedDecision": decision,
         "wire": wire,
     }
@@ -333,7 +396,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = tmp_cfg
         try:
             golden = {
-                "guard": [_run_guard(v) for v in _build_guard_vectors()],
+                "guard": [_run_guard(v, cfg_dir) for v in _build_guard_vectors()],
                 "scrubber": [_run_scrubber(v) for v in _build_scrubber_vectors()],
             }
         finally:

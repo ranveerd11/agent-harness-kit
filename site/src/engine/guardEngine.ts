@@ -6,6 +6,7 @@ import { ATTRIBUTION_PATTERN_STRINGS } from '../data/generatedRepoData';
 
 export type GuardProtocol = 'claude' | 'agy' | 'opencode' | 'commit-msg';
 export type TierRole = 'builder' | 'scout' | 'advisor';
+export type DomainPackId = 'infra' | 'database' | 'cloud' | 'containers' | 'publish';
 
 export interface GuardRequest {
   protocol: GuardProtocol;
@@ -15,6 +16,7 @@ export interface GuardRequest {
   filePath?: string;
   mcpTool?: string;
   mcpArgs?: Record<string, unknown>;
+  packs?: DomainPackId[];
 }
 
 export interface TraceStep {
@@ -819,10 +821,144 @@ function extractShellCPayload(argv: string[]): string | null {
   return null;
 }
 
+function checkDomainPacks(
+  argv: string[],
+  activePacks: readonly DomainPackId[]
+): { reason: string; ruleId: string } | null {
+  if (!activePacks.length || argv.length === 0) return null;
+  const packs = new Set(activePacks);
+  const bin = basename(argv[0]).toLowerCase();
+  const rest = argv.slice(1);
+  const lowerRest = rest.map((t) => t.toLowerCase());
+  const joined = argv.join(' ');
+  const lowerJoined = joined.toLowerCase();
+
+  if (packs.has('infra')) {
+    if (bin === 'terraform' || bin === 'tofu') {
+      const sub = lowerRest.find((t) => !t.startsWith('-')) ?? '';
+      if (sub === 'destroy') {
+        return {
+          ruleId: 'pack.infra.terraform-destroy',
+          reason:
+            "[pack.infra.terraform-destroy] Destructive 'terraform destroy' blocked by infra pack. Hint: run 'terraform plan -destroy' for human review.",
+        };
+      }
+      if (sub === 'apply' && lowerRest.includes('-auto-approve')) {
+        return {
+          ruleId: 'pack.infra.terraform-apply-auto-approve',
+          reason:
+            "[pack.infra.terraform-apply-auto-approve] Unattended 'terraform apply -auto-approve' blocked by infra pack.",
+        };
+      }
+    }
+    if (bin === 'kubectl' && lowerRest.includes('delete') && (lowerRest.includes('namespace') || lowerRest.includes('ns') || lowerRest.includes('--all'))) {
+      return {
+        ruleId: 'pack.infra.kubectl-delete-broad',
+        reason:
+          "[pack.infra.kubectl-delete-broad] Broad 'kubectl delete' blocked by infra pack. Hint: pass --dry-run=client first.",
+      };
+    }
+  }
+
+  if (packs.has('database')) {
+    if (['psql', 'mysql', 'mariadb', 'sqlite3', 'clickhouse-client'].includes(bin)) {
+      if (/\b(?:drop\s+(?:table|database|schema)|truncate\s+table)\b/i.test(joined)) {
+        return {
+          ruleId: 'pack.database.sql-destructive',
+          reason:
+            "[pack.database.sql-destructive] Destructive SQL statement (DROP/TRUNCATE) blocked by database pack. Hint: inspect schema with SELECT/EXPLAIN first.",
+        };
+      }
+    }
+    if ((bin === 'redis-cli' && /\b(?:flushall|flushdb)\b/i.test(lowerJoined)) || (bin === 'dropdb')) {
+      return {
+        ruleId: 'pack.database.datastore-wipe',
+        reason:
+          "[pack.database.datastore-wipe] Destructive database wipe command blocked by database pack.",
+      };
+    }
+  }
+
+  if (packs.has('cloud')) {
+    if (bin === 'aws') {
+      if (lowerRest[0] === 's3' && (lowerRest[1] === 'rb' || lowerRest[1] === 'rm') && (lowerRest.includes('--force') || lowerRest.includes('--recursive'))) {
+        return {
+          ruleId: 'pack.cloud.aws-s3-destructive',
+          reason:
+            "[pack.cloud.aws-s3-destructive] Destructive AWS S3 delete/remove-bucket blocked by cloud pack. Hint: add --dryrun to inspect objects first.",
+        };
+      }
+      if (lowerRest.some((t) => t.startsWith('delete-') || t === 'terminate-instances')) {
+        return {
+          ruleId: 'pack.cloud.aws-resource-delete',
+          reason: "[pack.cloud.aws-resource-delete] Destructive AWS CLI resource deletion blocked by cloud pack.",
+        };
+      }
+    }
+    if ((bin === 'gcloud' || bin === 'az') && lowerRest.includes('delete')) {
+      return {
+        ruleId: 'pack.cloud.resource-delete',
+        reason: `[pack.cloud.resource-delete] Destructive '${bin} ... delete' blocked by cloud pack.`,
+      };
+    }
+  }
+
+  if (packs.has('containers')) {
+    if (bin === 'docker' || bin === 'podman') {
+      if (lowerRest.includes('--privileged')) {
+        return {
+          ruleId: 'pack.containers.privileged-run',
+          reason: "[pack.containers.privileged-run] Privileged container execution blocked by containers pack.",
+        };
+      }
+      for (let i = 0; i < rest.length; i += 1) {
+        const tok = rest[i];
+        const mountSpec =
+          (tok === '-v' || tok === '--volume') && i + 1 < rest.length
+            ? rest[i + 1]
+            : tok.startsWith('--volume=')
+              ? tok.slice(9)
+              : tok.startsWith('-v') && tok.length > 2
+                ? tok.slice(2)
+                : '';
+        if (mountSpec) {
+          const hostSrc = mountSpec.split(':')[0];
+          if (hostSrc === '/' || hostSrc === '/etc' || hostSrc === '/var/run/docker.sock') {
+            return {
+              ruleId: 'pack.containers.host-mount',
+              reason: `[pack.containers.host-mount] Sensitive host mount '${hostSrc}' blocked by containers pack.`,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  if (packs.has('publish')) {
+    const isDryRun = lowerRest.includes('--dry-run') || lowerRest.includes('-n');
+    if (
+      !isDryRun &&
+      ((['npm', 'pnpm', 'yarn'].includes(bin) && lowerRest.includes('publish')) ||
+        (bin === 'twine' && lowerRest.includes('upload')) ||
+        (bin === 'cargo' && lowerRest.includes('publish')) ||
+        (bin === 'uv' && lowerRest.includes('publish')))
+    ) {
+      return {
+        ruleId: 'pack.publish.package-release',
+        reason:
+          `[pack.publish.package-release] Live registry publish via '${bin}' blocked by publish pack. Hint: run with --dry-run first or publish from CI.`,
+      };
+    }
+  }
+
+  return null;
+}
+
 function evaluateCommandInternal(
   commandLine: string,
   depth: number,
-  trace: TraceStep[]
+  trace: TraceStep[],
+  packs: readonly DomainPackId[] = []
 ): { decision: 'allow' | 'deny'; reason: string; ruleId: string } {
   if (depth > 3) {
     trace.push({ stage: 'Recursion Guard', detail: `Wrapper depth ${depth} > 3`, status: 'block' });
@@ -932,7 +1068,7 @@ function evaluateCommandInternal(
           detail: `Recursively inspecting ${binary} -c payload (depth ${depth + 1})`,
           status: 'warn',
         });
-        const sub = evaluateCommandInternal(cPayload, depth + 1, trace);
+        const sub = evaluateCommandInternal(cPayload, depth + 1, trace, packs);
         if (sub.decision !== 'allow') return sub;
       }
       continue;
@@ -976,6 +1112,12 @@ function evaluateCommandInternal(
     if (violation) {
       trace.push({ stage: `Rule: ${violation.ruleId}`, detail: violation.reason, status: 'block' });
       return { decision: 'deny', ...violation };
+    }
+
+    const packViolation = checkDomainPacks(argv, packs);
+    if (packViolation) {
+      trace.push({ stage: `Domain Pack: ${packViolation.ruleId}`, detail: packViolation.reason, status: 'block' });
+      return { decision: 'deny', ...packViolation };
     }
 
     trace.push({
@@ -1111,7 +1253,7 @@ export function evaluateToolCall(req: GuardRequest): GuardResult {
           detail: `Inspecting shell payload inside ${req.mcpTool}`,
           status: 'warn',
         });
-        const res = evaluateCommandInternal(args.code, 0, trace);
+        const res = evaluateCommandInternal(args.code, 0, trace, req.packs ?? []);
         return finish(res.decision, res.reason, res.ruleId);
       }
     }
@@ -1130,7 +1272,7 @@ export function evaluateToolCall(req: GuardRequest): GuardResult {
             'mcp-batch-format'
           );
         }
-        const res = evaluateCommandInternal(cmdStr, 0, trace);
+        const res = evaluateCommandInternal(cmdStr, 0, trace, req.packs ?? []);
         if (res.decision !== 'allow') return finish(res.decision, res.reason, res.ruleId);
       }
     }
@@ -1147,6 +1289,6 @@ export function evaluateToolCall(req: GuardRequest): GuardResult {
     return finish('allow', '', 'allow');
   }
 
-  const res = evaluateCommandInternal(req.command ?? '', 0, trace);
+  const res = evaluateCommandInternal(req.command ?? '', 0, trace, req.packs ?? []);
   return finish(res.decision, res.reason, res.ruleId);
 }

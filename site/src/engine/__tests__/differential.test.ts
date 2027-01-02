@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import golden from './golden.json';
-import { evaluateToolCall, MAX_LAB_INPUT_CHARS, type GuardRequest } from '../guardEngine';
+import { evaluateToolCall, MAX_LAB_INPUT_CHARS, type DomainPackId, type GuardRequest } from '../guardEngine';
 import { scrubToolOutput, MAX_SCRUB_INPUT_CHARS } from '../scrubberEngine';
 
 interface GoldenGuardVector {
@@ -12,6 +12,7 @@ interface GoldenGuardVector {
   file_path: string;
   mcp_tool: string;
   mcp_args: Record<string, unknown> | null;
+  packs?: DomainPackId[];
   expectedDecision: 'allow' | 'deny';
   wire: Record<string, unknown>;
 }
@@ -34,6 +35,7 @@ describe('Differential parity with real core/scripts/global-harness-guard.py', (
         filePath: vec.file_path || undefined,
         mcpTool: vec.mcp_tool || undefined,
         mcpArgs: vec.mcp_args ?? undefined,
+        packs: vec.packs,
       };
       const result = evaluateToolCall(req);
       expect(result.decision).toBe(vec.expectedDecision);

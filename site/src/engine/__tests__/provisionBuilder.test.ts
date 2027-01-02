@@ -45,6 +45,7 @@ describe('provisionBuilder', () => {
     expect(sanitizeShellValue('repo$(whoami)')).toBeNull();
 
     const setup = buildSetupProjectCommand('universal', '/workspace/my-app', true);
+    expect(setup).toContain('shearpin init-repo');
     expect(setup).toContain('--target universal');
     expect(setup).toContain('--dry-run');
     expect(setup).toContain("'/workspace/my-app'");
@@ -67,8 +68,12 @@ describe('provisionBuilder', () => {
       dryRun: true,
       installMcp: false,
       installContextMode: false,
+      withSandbox: true,
+      withWorkflowSkills: true,
     });
-    expect(uvxCmd).toContain('uvx agent-harness-kit install --target grok-build,copilot --dry-run');
-    expect(uvxCmd).toContain('uvx agent-harness-kit doctor --target grok-build,copilot');
+    expect(uvxCmd).toContain('uvx shearpin install --target grok-build,copilot --dry-run --with-sandbox --with-workflow-skills');
+    expect(uvxCmd).toContain('uvx shearpin doctor --target grok-build,copilot');
+    expect(uvxCmd).toContain('brew install ranveerd11/tap/shearpin');
+    expect(uvxCmd).toContain('npx shearpin install');
   });
 });

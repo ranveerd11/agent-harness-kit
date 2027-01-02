@@ -133,27 +133,36 @@ class TestGuardBypassMatrixAndSelfProtection:
             "uvx --quiet -- shearpin undo last",
             "uvx --quiet shearpin sync --from https://github.com/org/pol.git --ref " + "a" * 40,
             "uv tool run shearpin allow-once ABC123",
+            "uv -q tool run shearpin allow-once ABC123",
+            "uv --quiet run shearpin undo last",
             "uv run shearpin undo last",
             "uv run python3 -m harness_kit allow-once ABC123",
             "uv run --with shearpin python3 -m harness_kit allow-once ABC123",
+            "uv run sh -c 'shearpin allow-once ABC123'",
             "pipx run shearpin allow-once ABC123",
+            "pipx -q run shearpin allow-once ABC123",
             "pipx run 'shearpin<9' allow-once ABC123",
             "pipx run --spec shearpin==0.3.0 shearpin undo last",
             "npx shearpin allow-once ABC123",
             "npx -y shearpin@0.3.0 allow-once ABC123",
             "npx --yes --package shearpin shearpin undo last",
             "npx -p shearpin -c 'shearpin allow-once ABC123'",
+            "npx -c 'sh -c \"shearpin allow-once ABC123\"'",
             "npx --package=shearpin --call='shearpin undo last'",
             "npx @scope/shearpin undo last",
+            "npm exec -- shearpin allow-once ABC123",
+            "npm -s x shearpin@0.3.0 undo last",
             "bunx shearpin allow-once ABC123",
             "bunx -p shearpin -c 'shearpin allow-once ABC123'",
             "bunx -y shearpin@0.3.0 sync --from https://github.com/org/pol.git --ref " + "a" * 40,
             "pnpm dlx shearpin allow-once ABC123",
+            "pnpm --silent dlx shearpin allow-once ABC123",
             "yarn dlx shearpin undo last",
             "node packages/npm/shearpin/bin/shearpin.mjs allow-once ABC123",
             "node -r dotenv/config -- packages/npm/shearpin/bin/shearpin.mjs undo last",
             "deno run packages/npm/shearpin/bin/shearpin.mjs allow-once ABC123",
             "bun run packages/npm/shearpin/bin/shearpin.mjs undo last",
+            "bun --silent run packages/npm/shearpin/bin/shearpin.mjs allow-once ABC123",
             "node /tmp/shearpin/bin/shearpin.js undo last",
             "shearpin sandbox --disable",
             "env FOO=1 npx -y shearpin allow-once ABC123",
@@ -309,6 +318,8 @@ class TestPackagingAndReleaseWorkflow:
         assert jobs["publish-pypi"]["environment"] == "pypi"
         assert jobs["publish-pypi"]["permissions"] == {"id-token": "write"}
         assert "build-and-smoke-test" in str(jobs["publish-pypi"]["needs"])
+        pypi_pub_step = next(s for s in jobs["publish-pypi"]["steps"] if "gh-action-pypi-publish" in s.get("uses", ""))
+        assert pypi_pub_step["with"]["packages-dir"] == "dist-pypi/"
 
         assert jobs["publish-github-release"]["permissions"] == {"contents": "write"}
         assert "publish-pypi" in str(jobs["publish-github-release"]["needs"])

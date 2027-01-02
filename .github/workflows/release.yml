@@ -127,10 +127,16 @@ jobs:
           name: shearpin-dist
           path: dist/
 
+      - name: Stage PyPI-only distribution files (exclude SHA256SUMS.txt)
+        run: |
+          mkdir -p dist-pypi
+          cp dist/*.whl dist/*.tar.gz dist-pypi/
+          ls -la dist-pypi
+
       - name: Publish to PyPI via Trusted Publishing (OIDC)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
-          packages-dir: dist/
+          packages-dir: dist-pypi/
 
   publish-github-release:
     needs:

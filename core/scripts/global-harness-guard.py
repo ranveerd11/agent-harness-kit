@@ -2381,6 +2381,26 @@ def _normalize_pkg_or_bin(tok: str) -> str:
     return raw.strip().lower()
 
 
+def _skip_leading_flags(tokens: list[str], value_flags: set[str]) -> list[str]:
+    """Skip leading global flags (e.g. -q, --silent, --directory <dir>) before a runner subcommand."""
+    idx = 0
+    while idx < len(tokens):
+        t = tokens[idx]
+        if t == "--":
+            return tokens[idx + 1 :]
+        if t in value_flags:
+            idx += 2
+            continue
+        if t.startswith("--") and "=" in t:
+            idx += 1
+            continue
+        if t.startswith("-"):
+            idx += 1
+            continue
+        break
+    return tokens[idx:]
+
+
 def _extract_protected_cli_rest_from_runner(
     binary: str, argv: list[str]
 ) -> tuple[list[str] | None, list[str], list[str]]:
@@ -2391,6 +2411,10 @@ def _extract_protected_cli_rest_from_runner(
     tokens = list(argv[1:])
     shell_payloads: list[str] = []
     if binary == "uv":
+        tokens = _skip_leading_flags(
+            tokens,
+            {"--directory", "-C", "--project", "--config-file", "--cache-dir", "--python", "-p"},
+        )
         if len(tokens) >= 2 and tokens[0] == "tool" and tokens[1] == "run":
             tokens = tokens[2:]
         elif tokens and tokens[0] in {"run", "x"}:
@@ -2408,24 +2432,34 @@ def _extract_protected_cli_rest_from_runner(
             "--python", "-p", "--index-url", "--extra-index-url",
         }
     elif binary == "pipx":
+        tokens = _skip_leading_flags(tokens, {"--global"})
         if not tokens or tokens[0] != "run":
             return None, [], []
         tokens = tokens[1:]
         value_flags = {"--spec", "--python", "--index-url", "--pip-args", "--path"}
     elif binary in {"npx", "bunx"}:
         value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig"}
+    elif binary == "npm":
+        tokens = _skip_leading_flags(tokens, {"--prefix", "-C", "--userconfig", "--registry", "--loglevel"})
+        if not tokens or tokens[0] not in {"exec", "x"}:
+            return None, [], []
+        tokens = tokens[1:]
+        value_flags = {"-p", "--package", "--registry", "--shell", "--userconfig", "--workspace", "-w"}
     elif binary in {"pnpm", "yarn"}:
+        tokens = _skip_leading_flags(tokens, {"--dir", "-C", "--cwd", "--filter"})
         if not tokens or tokens[0] != "dlx":
             return None, [], []
         tokens = tokens[1:]
         value_flags = {"-p", "--package", "--shell-mode"}
     elif binary in {"node", "bun", "deno"}:
-        if binary in {"bun", "deno"} and tokens and tokens[0] == "run":
-            tokens = tokens[1:]
+        if binary in {"bun", "deno"}:
+            stripped = _skip_leading_flags(tokens, {"--cwd", "--config", "-c", "--env-file"})
+            if stripped and stripped[0] == "run":
+                tokens = stripped[1:]
         idx = 0
         node_val_flags = {
             "-r", "--require", "--import", "--loader", "--conditions",
-            "--env-file", "-C", "--config", "-c", "--import-map", "--allow-read",
+            "--env-file", "-C", "--cwd", "--config", "-c", "--import-map", "--allow-read",
         }
         while idx < len(tokens):
             t = tokens[idx]
@@ -2457,7 +2491,7 @@ def _extract_protected_cli_rest_from_runner(
         if t == "--":
             idx += 1
             break
-        if binary in {"npx", "bunx"}:
+        if binary in {"npx", "bunx", "npm"}:
             if t in {"-c", "--call"}:
                 if idx + 1 < len(tokens):
                     shell_payloads.append(tokens[idx + 1])
@@ -2504,6 +2538,21 @@ def check_human_only_cli_segment(argv: list[str], _depth: int = 0) -> str | None
     rest: list[str] | None = None
     if binary.lower() in PROTECTED_CLI_BINARIES:
         rest = argv[1:]
+    elif binary in SHELL_BINARIES:
+        c_payload = extract_shell_c_payload(argv)
+        if c_payload is not None:
+            try:
+                inner_segs = split_shell_segments(c_payload)
+            except ValueError:
+                return "[core.human_only.shell] Unparseable shell -c payload inside runner is blocked."
+            for seg in inner_segs:
+                unwrapped, spoofed = unwrap_command_prefix(seg)
+                if spoofed:
+                    return "[core.env.spoof] Environment spoofing inside nested shell -c is blocked."
+                inner_err = check_human_only_cli_segment(unwrapped, _depth=_depth + 1)
+                if inner_err:
+                    return inner_err
+        return None
     elif binary.startswith("python"):
         py_value_flags = {"-W", "-X", "-Q", "--check-hash-based-pycs"}
         human_only_mod_names = frozenset({"harness_allow_once", "harness_undo", "harness_sync", "harness_sandbox"})

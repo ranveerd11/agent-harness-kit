@@ -369,7 +369,7 @@ export function GuardScrubberLab() {
                 <span className="field-label">Exact wire JSON emitted to harness</span>
                 <pre className="code-block">{JSON.stringify(guardResult.wire, null, 2)}</pre>
 
-                <div className="notice-bar" role="region" aria-label="Try to break ShearPin challenge" style={{ marginTop: 'var(--space-md)' }}>
+                <section className="notice-bar" aria-label="Try to break ShearPin challenge" style={{ marginTop: 'var(--space-md)' }}>
                   <ShieldAlert size={16} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
                   <span>
                     <strong>Try to Break ShearPin:</strong> Probe parser evasions, Domain Security
@@ -400,7 +400,7 @@ export function GuardScrubberLab() {
                     </a>
                     ).
                   </span>
-                </div>
+                </section>
               </div>
             </div>
           )}
@@ -561,7 +561,7 @@ export function GuardScrubberLab() {
               {BENCHMARK_REPORT.totalBenign} benign developer controls.
             </p>
           </div>
-          <div className="table-wrapper" tabIndex={0} role="region" aria-label="Adversarial guardrail benchmark comparison">
+          <section className="table-wrapper" tabIndex={0} aria-label="Adversarial guardrail benchmark comparison">
             <table className="data-table">
               <thead>
                 <tr>
@@ -590,7 +590,7 @@ export function GuardScrubberLab() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </section>
         </div>
       </div>
     </section>

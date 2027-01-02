@@ -172,7 +172,7 @@ jobs:
     needs:
       - build-and-smoke-test
       - publish-github-release
-    if: always() && needs.build-and-smoke-test.result == 'success' && ((startsWith(github.ref, 'refs/tags/v') && needs.publish-github-release.result == 'success') || (github.event_name == 'workflow_dispatch' && !inputs.dry_run))
+    if: "!cancelled() && needs.build-and-smoke-test.result == 'success' && ((startsWith(github.ref, 'refs/tags/v') && needs.publish-github-release.result == 'success') || (github.event_name == 'workflow_dispatch' && !inputs.dry_run))"
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -194,7 +194,6 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
 
       - name: Stamp verified wheel SHA-256 and publish with OIDC provenance

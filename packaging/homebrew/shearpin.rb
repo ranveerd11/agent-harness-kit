@@ -14,7 +14,7 @@ class Shearpin < Formula
         set -euo pipefail
         export PYTHONPATH="#{libexec}${PYTHONPATH:+:$PYTHONPATH}"
         export SHEARPIN_BUNDLE_ROOT="#{libexec}"
-        exec "#{Formula["python@3.13"].opt_bin}/python3" -m harness_kit.cli "$@"
+        exec "#{Formula["python@3.13"].opt_bin}/python3.13" -m harness_kit.cli "$@"
       EOS
       chmod 0755, bin/cmd_name
     end
